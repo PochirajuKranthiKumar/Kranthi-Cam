@@ -16,10 +16,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -52,13 +50,12 @@ class MainActivity : ComponentActivity() {
     private lateinit var encoderEngine: Camera2EncoderEngine
     private lateinit var transport: StreamTransportClient
 
-    private var statusState = mutableStateOf("Ready to Connect")
+    private var statusState = mutableStateOf("Auto-Discovering PC...")
     private var isConnected = mutableStateOf(false)
     private var isStreaming = mutableStateOf(false)
     private var blackoutMode = mutableStateOf(false)
     private var showQualitySheet = mutableStateOf(false)
-    private var hostIp = mutableStateOf("192.168.1.42")
-    private var useUsb = mutableStateOf(false)
+    private var detectedHostIp = mutableStateOf("")
     private var pairingToken: String = ""
 
     private var activeConfigState = mutableStateOf(CameraControlConfig())
@@ -88,7 +85,7 @@ class MainActivity : ComponentActivity() {
     private val qrLauncher = registerForActivityResult(ScanContract()) { result ->
         val raw = result.contents
         if (raw.isNullOrBlank()) {
-            statusState.value = "QR scan cancelled"
+            statusState.value = if (detectedHostIp.value.isNotEmpty()) "PC: ${detectedHostIp.value}" else "Auto-Discovering PC..."
         } else {
             handleScannedQr(raw)
         }
@@ -112,6 +109,11 @@ class MainActivity : ComponentActivity() {
                 }
             },
             onKeyframeRequested = { encoderEngine.requestKeyFrame() },
+            onHostResolved = { resolvedIp ->
+                runOnUiThread {
+                    detectedHostIp.value = resolvedIp
+                }
+            },
             onStateChanged = { ok, txt ->
                 runOnUiThread {
                     isConnected.value = ok
@@ -131,7 +133,24 @@ class MainActivity : ComponentActivity() {
                 }
             }
         )
+
+        // Automatically fetch Windows PC IP over Wi-Fi on launch
+        autoDiscoverPcOnLaunch()
         setContent { KranthiAndroidUI() }
+    }
+
+    private fun autoDiscoverPcOnLaunch() {
+        Thread({
+            val ip = transport.discoverStudioHostAuto()
+            runOnUiThread {
+                if (!ip.isNullOrBlank()) {
+                    detectedHostIp.value = ip
+                    statusState.value = "PC Ready ($ip)"
+                } else {
+                    statusState.value = "Waiting for Windows PC..."
+                }
+            }
+        }, "KranthiAutoDiscovery").start()
     }
 
     private fun refreshHardwareCapabilities(lensId: String) {
@@ -164,7 +183,7 @@ class MainActivity : ComponentActivity() {
         }
         val options = ScanOptions().apply {
             setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-            setPrompt("Scan the QR Code in Kranthi Cam Desktop")
+            setPrompt("Scan the QR Code in Kranthi Cam Studio")
             setBeepEnabled(true)
             setOrientationLocked(false)
         }
@@ -187,13 +206,12 @@ class MainActivity : ComponentActivity() {
         }
 
         if (parsedIp.isNotEmpty()) {
-            useUsb.value = false
-            hostIp.value = parsedIp
+            detectedHostIp.value = parsedIp
             pairingToken = parsedToken
             statusState.value = "Paired ($parsedIp)"
             window.decorView.postDelayed({
                 startStreaming(parsedIp, parsedToken)
-            }, 300)
+            }, 250)
         } else {
             statusState.value = "Invalid Kranthi Cam QR code"
         }
@@ -208,6 +226,7 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun KranthiAndroidUI() {
         val cfg = activeConfigState.value
+        val effectiveMbps = encoderEngine.resolveEffectiveBitrateKbps(cfg) / 1000
 
         if (blackoutMode.value) {
             Box(
@@ -220,7 +239,7 @@ class MainActivity : ComponentActivity() {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("KRANTHI-CAM STREAMING", color = Color(0xFF3B4A6B), fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     Spacer(Modifier.height(6.dp))
-                    Text("${cfg.width}×${cfg.height} · ${cfg.fps} FPS", color = Color(0xFF2A3652), fontSize = 12.sp)
+                    Text("${cfg.width}×${cfg.height} · ${cfg.fps} FPS · Max Wi-Fi", color = Color(0xFF2A3652), fontSize = 12.sp)
                     Spacer(Modifier.height(12.dp))
                     Text("Tap anywhere to wake screen", color = Color(0xFF475569), fontSize = 12.sp)
                 }
@@ -236,12 +255,12 @@ class MainActivity : ComponentActivity() {
                 .background(bgBrush)
                 .systemBarsPadding()
         ) {
+            // Single-screen non-scrolling layout: preview uses weight(1f) so everything fits cleanly
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 // 1. BRANDED HEADER BAR
                 Row(
@@ -259,12 +278,11 @@ class MainActivity : ComponentActivity() {
                                     append("Cam")
                                 }
                             },
-                            fontSize = 21.sp
+                            fontSize = 20.sp
                         )
-                        Text("Smartphone Webcam", color = textMuted, fontSize = 11.sp)
+                        Text("Smartphone Webcam • Max Wi-Fi", color = textMuted, fontSize = 11.sp)
                     }
 
-                    // Status Pill
                     Surface(
                         color = if (isConnected.value) Color(0xFF0F2E22) else bgCard,
                         shape = RoundedCornerShape(20.dp),
@@ -272,7 +290,7 @@ class MainActivity : ComponentActivity() {
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         ) {
                             Box(
                                 modifier = Modifier
@@ -282,9 +300,9 @@ class MainActivity : ComponentActivity() {
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = if (isConnected.value) "Connected" else statusState.value,
+                                text = if (isConnected.value) "Connected (${detectedHostIp.value})" else statusState.value,
                                 color = if (isConnected.value) Color(0xFF86EFAC) else Color(0xFFE2E8F0),
-                                fontSize = 12.sp,
+                                fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -293,13 +311,13 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // 2. ROUNDED LIVE CAMERA PREVIEW WITH FLOATING HUD BADGES
+                // 2. FLEXIBLE LIVE CAMERA PREVIEW (Scales to fill remaining height on any phone without scrolling)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(320.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .border(1.dp, borderSubtle, RoundedCornerShape(16.dp))
+                        .weight(1f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .border(1.dp, borderSubtle, RoundedCornerShape(14.dp))
                         .background(Color.Black)
                 ) {
                     AndroidView(
@@ -319,22 +337,25 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier.fillMaxSize()
                     )
 
-                    // Top-left Quality Badge (tap to open all mobile video qualities!)
+                    // Top-left Quality Badge (tap to open all mobile video qualities)
                     Surface(
                         color = Color(0xB30A1124),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(1.dp, Color(0x663B82F6)),
                         modifier = Modifier
                             .align(Alignment.TopStart)
-                            .padding(10.dp)
-                            .clickable { showQualitySheet.value = true }
+                            .padding(8.dp)
+                            .clickable {
+                                refreshHardwareCapabilities(cfg.lensId)
+                                showQualitySheet.value = true
+                            }
                     ) {
                         Text(
                             text = "${cfg.width}×${cfg.height} · ${cfg.fps} FPS",
                             color = Color.White,
-                            fontSize = 12.sp,
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                         )
                     }
 
@@ -345,173 +366,126 @@ class MainActivity : ComponentActivity() {
                         border = BorderStroke(1.dp, if (cfg.torch) accentYellow else borderSubtle),
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(10.dp)
+                            .padding(8.dp)
                             .clickable { applyManualConfig(cfg.copy(torch = !cfg.torch)) }
                     ) {
                         Text(
                             text = if (cfg.torch) "⚡ ON" else "⚡",
                             color = if (cfg.torch) Color.Black else Color.White,
-                            fontSize = 12.sp,
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                         )
                     }
 
                     // Bottom-left Lens Badge
                     Surface(
                         color = Color(0xB30A1124),
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(8.dp),
                         modifier = Modifier
                             .align(Alignment.BottomStart)
-                            .padding(10.dp)
+                            .padding(8.dp)
                     ) {
                         Text(
                             text = currentLensLabel(cfg.lensId).uppercase(),
                             color = Color(0xFFE2E8F0),
-                            fontSize = 11.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
 
-                    // Bottom-right Bitrate & Transport Badge
+                    // Bottom-right Max Wi-Fi Bandwidth Badge
                     Surface(
                         color = Color(0xB30A1124),
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(8.dp),
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(10.dp)
+                            .padding(8.dp)
                     ) {
-                        val modeStr = if (useUsb.value) "Wired USB" else "Wi-Fi"
                         Text(
-                            text = "${cfg.bitrateKbps / 1000} Mbps · $modeStr",
+                            text = "Max Wi-Fi · ${effectiveMbps} Mbps",
                             color = Color(0xFF93C5FD),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
                 }
 
-                // 3. WINDOWS PC CONNECTION CARD
+                // 3. AUTO-FETCHED WINDOWS PC WIFI CONNECTION BAR (No manual IP edit, No USB Mode)
                 Surface(
                     color = bgCard,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(14.dp),
                     border = BorderStroke(1.dp, borderSubtle),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                     ) {
-                        Text(
-                            "Windows PC Connection",
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Windows PC (Auto Wi-Fi)",
+                                color = textMuted,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = if (detectedHostIp.value.isNotEmpty()) detectedHostIp.value else "Scanning Wi-Fi...",
+                                color = if (isConnected.value) accentGreen else Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
 
-                        OutlinedTextField(
-                            value = if (useUsb.value) "127.0.0.1" else hostIp.value,
-                            onValueChange = { if (!useUsb.value) hostIp.value = it },
-                            enabled = !useUsb.value,
-                            label = { Text("PC LAN IP Address") },
-                            trailingIcon = {
-                                if (isConnected.value) {
-                                    Text("● Connected", color = accentGreen, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(end = 10.dp))
-                                }
-                            },
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = Color.White,
-                                unfocusedTextColor = Color.White,
-                                disabledTextColor = Color(0xFF93C5FD),
-                                focusedBorderColor = accentBlue,
-                                unfocusedBorderColor = borderSubtle,
-                                focusedLabelColor = Color(0xFF93C5FD),
-                                unfocusedLabelColor = textMuted
-                            ),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true
-                        )
-
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.fillMaxWidth()
+                        Button(
+                            onClick = { launchQrScanner() },
+                            colors = ButtonDefaults.buttonColors(containerColor = accentBlue),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                            modifier = Modifier.height(42.dp)
                         ) {
-                            Button(
-                                onClick = { launchQrScanner() },
-                                colors = ButtonDefaults.buttonColors(containerColor = accentBlue),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                            ) {
-                                Text("Scan QR Code", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            }
-
-                            OutlinedButton(
-                                onClick = { useUsb.value = !useUsb.value },
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, if (useUsb.value) accentYellow else borderSubtle),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = if (useUsb.value) Color(0x33FACC15) else bgTile
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                            ) {
-                                Text(
-                                    if (useUsb.value) "USB Mode: ON" else "USB Mode",
-                                    color = if (useUsb.value) accentYellow else Color.White,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 14.sp
-                                )
-                            }
+                            Text("Scan QR Code", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         }
                     }
                 }
 
-                // 4. STREAM CONTROLS CARD
+                // 4. COMPACT STREAM CONTROLS CARD (Fits cleanly with zero scrolling)
                 Surface(
                     color = bgCard,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(14.dp),
                     border = BorderStroke(1.dp, borderSubtle),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(
-                            "Stream Controls",
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp
-                        )
-
-                        // Full-width Primary Start / Stop Button
                         Button(
                             onClick = { toggleStreaming() },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = if (isStreaming.value) accentRed else accentBlue
                             ),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(50.dp)
+                                .height(44.dp)
                         ) {
                             Text(
                                 text = if (isStreaming.value) "■  STOP STREAM" else "▶  START STREAM",
                                 color = Color.White,
                                 fontWeight = FontWeight.ExtraBold,
-                                fontSize = 15.sp
+                                fontSize = 14.sp
                             )
                         }
 
-                        // 2x2 Action Tile Grid
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             ControlTile(
@@ -538,7 +512,7 @@ class MainActivity : ComponentActivity() {
                         }
 
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             ControlTile(
@@ -562,7 +536,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // 5. DYNAMIC VIDEO QUALITY MODAL BOTTOM SHEET (Lists ALL resolutions & FPS supported by this phone!)
+            // 5. ALL AVAILABLE MOBILE VIDEO QUALITIES SHEET (Matches Windows Studio list)
             if (showQualitySheet.value) {
                 ModalBottomSheet(
                     onDismissRequest = { showQualitySheet.value = false },
@@ -573,17 +547,17 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp)
-                            .padding(bottom = 24.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                            .padding(bottom = 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
                             text = "Video Quality (${currentLensLabel(cfg.lensId)})",
                             color = Color.White,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 18.sp
+                            fontSize = 17.sp
                         )
                         Text(
-                            text = "All ${supportedResolutions.value.size} hardware resolutions detected on this phone:",
+                            text = "All ${supportedResolutions.value.size} resolutions supported by this mobile camera:",
                             color = textMuted,
                             fontSize = 12.sp
                         )
@@ -604,13 +578,13 @@ class MainActivity : ComponentActivity() {
                             }
                         }
 
-                        // Bitrate Selector Row
+                        // Wi-Fi Bandwidth Selector Row (Defaults to Max Wi-Fi)
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("Bitrate:", color = accentYellow, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text("Wi-Fi:", color = accentYellow, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                             BitratePreset.entries.forEach { preset ->
                                 FilterChip(
                                     selected = (cfg.bitrateKbps == preset.kbps),
@@ -622,7 +596,6 @@ class MainActivity : ComponentActivity() {
 
                         HorizontalDivider(color = borderSubtle)
 
-                        // Scrollable List of ALL Hardware Resolutions on this Phone
                         LazyColumn(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -645,19 +618,19 @@ class MainActivity : ComponentActivity() {
                                     Row(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                                     ) {
                                         Column {
                                             Text(
-                                                text = res.label,
+                                                text = "${res.label} (${res.tag})",
                                                 color = Color.White,
                                                 fontWeight = FontWeight.Bold,
                                                 fontSize = 14.sp
                                             )
                                             Text(
-                                                text = res.tag,
+                                                text = "${cfg.fps} FPS • ${encoderEngine.resolveEffectiveBitrateKbps(cfg.copy(width = res.width, height = res.height)) / 1000} Mbps Wi-Fi",
                                                 color = textMuted,
-                                                fontSize = 12.sp
+                                                fontSize = 11.sp
                                             )
                                         }
                                         if (isSelected) {
@@ -688,15 +661,15 @@ class MainActivity : ComponentActivity() {
     ) {
         Surface(
             color = bgTile,
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(10.dp),
             border = BorderStroke(1.dp, if (highlight) accentYellow else borderSubtle),
             modifier = modifier
-                .height(66.dp)
+                .height(54.dp)
                 .clickable(onClick = onClick)
         ) {
             Column(
                 verticalArrangement = Arrangement.Center,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
             ) {
                 Text(
                     text = title,
@@ -705,7 +678,7 @@ class MainActivity : ComponentActivity() {
                     fontSize = 13.sp,
                     maxLines = 1
                 )
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(1.dp))
                 Text(
                     text = subtitle,
                     color = textMuted,
@@ -717,11 +690,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun startStreaming(targetHost: String, token: String = pairingToken) {
+    private fun startStreaming(targetHost: String = detectedHostIp.value, token: String = pairingToken) {
         val cfg = activeConfigState.value
         transport.syncLocalConfig(cfg)
         ContextCompat.startForegroundService(this, Intent(this, StreamingForegroundService::class.java))
-        transport.connect(targetHost, token)
+        transport.connect(targetHost.trim(), token)
         encoderEngine.start(cfg)
         isStreaming.value = true
     }
@@ -735,8 +708,7 @@ class MainActivity : ComponentActivity() {
 
     private fun toggleStreaming() {
         if (!isStreaming.value) {
-            val target = if (useUsb.value) "127.0.0.1" else hostIp.value.trim()
-            startStreaming(target)
+            startStreaming(detectedHostIp.value)
         } else {
             stopStreaming()
         }

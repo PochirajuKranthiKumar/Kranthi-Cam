@@ -45,18 +45,17 @@ enum class VideoResolution(val label: String, val width: Int, val height: Int) {
 }
 
 enum class BitratePreset(val label: String, val kbps: Int) {
-    LOW("Low 3M", 3000),
-    MEDIUM("Med 6M", 6000),
-    HIGH("High 10M", 10000),
-    ULTRA("Ultra 16M", 16000)
+    BALANCED("8M", 8000),
+    HIGH("14M", 14000),
+    MAX_WIFI("Max Wi-Fi", 22000)
 }
 
 data class CameraControlConfig(
     val lensId: String = "0",
-    val width: Int = 1280,
-    val height: Int = 720,
+    val width: Int = 1920,
+    val height: Int = 1080,
     val fps: Int = 30,
-    val bitrateKbps: Int = 6000,
+    val bitrateKbps: Int = 22000,
     val aeMode: String = "auto",
     val iso: Int = 200,
     val shutterNs: Long = 16_666_666L,

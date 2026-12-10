@@ -51,7 +51,7 @@ object CameraCapabilityProbe {
     }
 
     /**
-     * Queries the actual hardware Camera2 StreamConfigurationMap for all video resolutions
+     * Queries the mobile device's Camera2 StreamConfigurationMap for every video resolution
      * supported by MediaCodec on the given lensId (sorted highest to lowest).
      */
     fun enumerateSupportedResolutions(context: Context, lensId: String): List<SupportedResolution> {

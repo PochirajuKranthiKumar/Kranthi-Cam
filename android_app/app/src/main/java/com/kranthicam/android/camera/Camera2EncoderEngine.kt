@@ -43,6 +43,22 @@ class Camera2EncoderEngine(
         previewSurface = surface
     }
 
+    /**
+     * Computes maximum unrestricted Wi-Fi bitrate based on chosen resolution & FPS
+     * unless the user explicitly selected a lower cap.
+     */
+    fun resolveEffectiveBitrateKbps(cfg: CameraControlConfig): Int {
+        val pixels = cfg.width.toLong() * cfg.height.toLong()
+        val autoMaxKbps = when {
+            pixels >= 3840L * 2160L -> if (cfg.fps >= 60) 28000 else 24000
+            pixels >= 2560L * 1440L -> if (cfg.fps >= 60) 24000 else 20000
+            pixels >= 1920L * 1080L -> if (cfg.fps >= 60) 22000 else 18000
+            pixels >= 1280L * 720L  -> if (cfg.fps >= 60) 14000 else 10000
+            else -> 6000
+        }
+        return if (cfg.bitrateKbps >= 20000) autoMaxKbps else cfg.bitrateKbps
+    }
+
     @SuppressLint("MissingPermission")
     fun start(config: CameraControlConfig) {
         stop()
@@ -75,9 +91,10 @@ class Camera2EncoderEngine(
     }
 
     private fun buildMediaFormat(cfg: CameraControlConfig, forceBaseline: Boolean): MediaFormat {
+        val effectiveKbps = resolveEffectiveBitrateKbps(cfg)
         return MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, cfg.width, cfg.height).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-            setInteger(MediaFormat.KEY_BIT_RATE, cfg.bitrateKbps * 1000)
+            setInteger(MediaFormat.KEY_BIT_RATE, effectiveKbps * 1000)
             setInteger(MediaFormat.KEY_FRAME_RATE, cfg.fps)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
             setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
@@ -91,8 +108,6 @@ class Camera2EncoderEngine(
     }
 
     private fun configureEncoder(cfg: CameraControlConfig) {
-        // 4K and 60fps streams often require Main/High profile on hardware encoders;
-        // use Baseline for <=1080p30 and fall back automatically without a forced profile if needed.
         val tryBaseline = (cfg.width <= 1920 && cfg.fps <= 30)
         val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
         try {
@@ -145,12 +160,11 @@ class Camera2EncoderEngine(
         currentConfig = newConfig
 
         if (bitrateChanged && running) {
-            updateBitrateDynamically(newConfig.bitrateKbps)
+            updateBitrateDynamically(resolveEffectiveBitrateKbps(newConfig))
         }
         applyRepeatingRequest()
     }
 
-    /** Updates MediaCodec bitrate on the fly (API 19+) without restarting the camera session. */
     fun updateBitrateDynamically(bitrateKbps: Int) {
         try {
             val params = Bundle().apply {
@@ -169,11 +183,8 @@ class Camera2EncoderEngine(
 
     private fun pickBestFpsRange(targetFps: Int): Range<Int> {
         if (availableFpsRanges.isEmpty()) return Range(targetFps, targetFps)
-        // Prefer exact fixed [target, target] if advertised by the lens
         availableFpsRanges.firstOrNull { it.lower == targetFps && it.upper == targetFps }?.let { return it }
-        // Otherwise pick a range whose upper bound matches targetFps with the highest lower bound
         availableFpsRanges.filter { it.upper == targetFps }.maxByOrNull { it.lower }?.let { return it }
-        // Fallback to closest upper bound available on this sensor
         return availableFpsRanges.minByOrNull { abs(it.upper - targetFps) } ?: Range(targetFps, targetFps)
     }
 
