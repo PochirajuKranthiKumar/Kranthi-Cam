@@ -269,7 +269,7 @@ QStatusBar {
 class KranthiCamStudioWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Kranthi Cam Studio v3.9 — Native Windows 11 Camera")
+        self.setWindowTitle("Kranthi Cam Studio v4.0 — Native Windows 11 Camera")
         self.resize(1380, 840)
         self.setStyleSheet(STUDIO_QSS)
 
@@ -286,6 +286,8 @@ class KranthiCamStudioWindow(QMainWindow):
         self._torch_on = False
         self._blackout_on = False
         self._last_res_signature: List[Tuple[int, int]] = []
+        self._last_lenses_sig: List[str] = []
+        self._last_mics_sig: List[str] = []
         self._grade_sliders: List[Tuple[QSlider, QLabel, int]] = []
 
         self._build_ui()
@@ -437,7 +439,7 @@ class KranthiCamStudioWindow(QMainWindow):
         workspace.addWidget(scroll)
         outer.addLayout(workspace, stretch=1)
 
-        self.statusBar().showMessage("Kranthi Cam Studio v3.9 • Ready")
+        self.statusBar().showMessage("Kranthi Cam Studio v4.0 • Ready")
 
     def _make_card(self, title: str, collapsible: bool = False, expanded: bool = True) -> Tuple[QFrame, QVBoxLayout]:
         card = QFrame()
@@ -520,14 +522,27 @@ class KranthiCamStudioWindow(QMainWindow):
 
     def _card_camera_controls(self) -> QFrame:
         card, l = self._make_card("Smartphone Camera Controls", collapsible=True, expanded=False)
-        row = QHBoxLayout()
-        b_rear = QPushButton("Rear Lens (0)")
-        b_rear.clicked.connect(lambda: self._send_cam_cfg({"lens_id": "0"}))
-        b_front = QPushButton("Front Lens (1)")
-        b_front.clicked.connect(lambda: self._send_cam_cfg({"lens_id": "1"}))
-        row.addWidget(b_rear)
-        row.addWidget(b_front)
-        l.addLayout(row)
+        cam_lbl = QLabel("Mobile Camera:")
+        cam_lbl.setObjectName("MutedLabel")
+        l.addWidget(cam_lbl)
+        self.phone_cam_combo = QComboBox()
+        self.phone_cam_combo.addItem("Main Rear Cam (0)", "0")
+        self.phone_cam_combo.addItem("Front Camera (1)", "1")
+        self.phone_cam_combo.activated.connect(self._on_phone_cam_selected)
+        l.addWidget(self.phone_cam_combo)
+
+        mic_lbl = QLabel("Smartphone Microphone (for Calls):")
+        mic_lbl.setObjectName("MutedLabel")
+        l.addWidget(mic_lbl)
+        self.phone_mic_combo = QComboBox()
+        self.phone_mic_combo.addItem("Default Phone Microphone", 0)
+        self.phone_mic_combo.activated.connect(self._on_phone_mic_selected)
+        l.addWidget(self.phone_mic_combo)
+
+        self.pc_mic_audio_cb = QCheckBox("Play Phone Mic Audio on PC")
+        self.pc_mic_audio_cb.setChecked(True)
+        self.pc_mic_audio_cb.toggled.connect(lambda v: (self.server.set_audio_output_enabled(v), self._send_cam_cfg({"mic_enabled": v})))
+        l.addWidget(self.pc_mic_audio_cb)
 
         row2 = QHBoxLayout()
         torch_btn = QPushButton("Flash / Torch")
@@ -669,6 +684,16 @@ class KranthiCamStudioWindow(QMainWindow):
         msg.update(patch)
         self.server.send_control(msg)
 
+    def _on_phone_cam_selected(self, idx: int) -> None:
+        lens_id = self.phone_cam_combo.itemData(idx)
+        if lens_id is not None:
+            self._send_cam_cfg({"lens_id": str(lens_id)})
+
+    def _on_phone_mic_selected(self, idx: int) -> None:
+        mic_id = self.phone_mic_combo.itemData(idx)
+        if mic_id is not None:
+            self._send_cam_cfg({"mic_id": int(mic_id), "mic_enabled": True})
+
     def _on_phone_res_selected(self, idx: int) -> None:
         data = self.phone_res_combo.itemData(idx)
         if data and isinstance(data, tuple):
@@ -773,9 +798,30 @@ class KranthiCamStudioWindow(QMainWindow):
                 "padding:6px 14px; color:#86EFAC; font-weight:600;"
             )
             self.dev_val.setText(t.device_name)
+            lens_sig = [str(x.get("id", "")) for x in t.lenses if isinstance(x, dict)]
+            if lens_sig and lens_sig != self._last_lenses_sig:
+                self._last_lenses_sig = lens_sig
+                self.phone_cam_combo.blockSignals(True)
+                self.phone_cam_combo.clear()
+                for x in t.lenses:
+                    lid = str(x.get("id", "0"))
+                    lname = str(x.get("name", f"Camera {lid}"))
+                    self.phone_cam_combo.addItem(lname, lid)
+                self.phone_cam_combo.blockSignals(False)
+
+            mic_sig = [str(m.get("id", "")) for m in t.microphones if isinstance(m, dict)]
+            if mic_sig and mic_sig != self._last_mics_sig:
+                self._last_mics_sig = mic_sig
+                self.phone_mic_combo.blockSignals(True)
+                self.phone_mic_combo.clear()
+                for m in t.microphones:
+                    mid = int(m.get("id", 0))
+                    mname = str(m.get("name", f"Mic {mid}"))
+                    self.phone_mic_combo.addItem(mname, mid)
+                self.phone_mic_combo.blockSignals(False)
             self.stat_val.setText(f"{t.width}×{t.height} @ {t.fps:.1f} FPS")
             self.statusBar().showMessage(
-                f"Kranthi Cam Studio v3.9 • {t.device_name} (Wi-Fi / LAN) • {t.width}×{t.height} @ {t.fps:.1f}fps • Output {self.cfg.out_width}×{self.cfg.out_height}"
+                f"Kranthi Cam Studio v4.0 • {t.device_name} (Wi-Fi / LAN) • {t.width}×{t.height} @ {t.fps:.1f}fps • Output {self.cfg.out_width}×{self.cfg.out_height}"
             )
             sig = [(int(r.get("width", 0)), int(r.get("height", 0))) for r in t.supported_resolutions]
             if sig and sig != self._last_res_signature:

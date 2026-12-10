@@ -39,6 +39,8 @@ import com.journeyapps.barcodescanner.ScanOptions
 import com.kranthicam.android.camera.Camera2EncoderEngine
 import com.kranthicam.android.camera.CameraCapabilityProbe
 import com.kranthicam.android.camera.LensInfo
+import com.kranthicam.android.camera.MicInfo
+import com.kranthicam.android.camera.MicrophoneAudioStreamer
 import com.kranthicam.android.camera.SupportedResolution
 import com.kranthicam.android.protocol.BitratePreset
 import com.kranthicam.android.protocol.CameraControlConfig
@@ -48,6 +50,10 @@ import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
     private lateinit var encoderEngine: Camera2EncoderEngine
+    private lateinit var micStreamer: MicrophoneAudioStreamer
+    private var availableMics = mutableStateOf<List<MicInfo>>(emptyList())
+    private var showCameraSheet = mutableStateOf(false)
+    private var showMicSheet = mutableStateOf(false)
     private lateinit var transport: StreamTransportClient
 
     private var statusState = mutableStateOf("Auto-Discovering PC...")
@@ -95,6 +101,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         permLauncher.launch(Manifest.permission.CAMERA)
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            registerForActivityResult(ActivityResultContracts.RequestPermission()) {}.launch(Manifest.permission.RECORD_AUDIO)
+        }
         refreshHardwareCapabilities("0")
 
         transport = StreamTransportClient(
@@ -119,6 +128,13 @@ class MainActivity : ComponentActivity() {
                     isConnected.value = ok
                     statusState.value = txt
                 }
+            }
+        )
+
+        micStreamer = MicrophoneAudioStreamer(
+            context = this,
+            onPcmFrame = { pcmBytes, ptsUs ->
+                transport.sendPcmAudio(pcmBytes, ptsUs)
             }
         )
 
@@ -158,6 +174,8 @@ class MainActivity : ComponentActivity() {
         if (lenses.isNotEmpty()) {
             availableLenses.value = lenses
         }
+        val mics = CameraCapabilityProbe.enumerateMicrophones(this)
+        if (mics.isNotEmpty()) availableMics.value = mics
         val resList = CameraCapabilityProbe.enumerateSupportedResolutions(this, lensId)
         supportedResolutions.value = resList
         val fpsList = CameraCapabilityProbe.enumerateSupportedFps(this, lensId)
@@ -173,6 +191,7 @@ class MainActivity : ComponentActivity() {
         transport.syncLocalConfig(newConfig)
         if (isStreaming.value) {
             encoderEngine.updateLiveControls(newConfig)
+            micStreamer.updateMic(newConfig.micId, newConfig.micEnabled)
             statusState.value = "Live: ${newConfig.width}×${newConfig.height} @ ${newConfig.fps}fps"
         }
     }
@@ -484,30 +503,31 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
+                        val activeMicLabel = availableMics.value.firstOrNull { it.id == cfg.micId }?.name
+                            ?: availableMics.value.firstOrNull()?.name
+                            ?: "Phone Microphone"
+
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             ControlTile(
-                                title = "Flip Lens",
+                                title = "Cameras (${availableLenses.value.size})",
                                 subtitle = currentLensLabel(cfg.lensId),
                                 modifier = Modifier.weight(1f),
                                 onClick = {
-                                    val lenses = availableLenses.value
-                                    val nextLens = if (lenses.size > 1) {
-                                        val idx = lenses.indexOfFirst { it.id == cfg.lensId }
-                                        lenses[(idx + 1) % lenses.size].id
-                                    } else {
-                                        if (cfg.lensId == "0") "1" else "0"
-                                    }
-                                    applyManualConfig(cfg.copy(lensId = nextLens))
+                                    refreshHardwareCapabilities(cfg.lensId)
+                                    showCameraSheet.value = true
                                 }
                             )
                             ControlTile(
-                                title = "OLED Blackout",
-                                subtitle = "Battery Saver",
+                                title = "Microphone",
+                                subtitle = if (cfg.micEnabled) activeMicLabel else "Mic Muted",
                                 modifier = Modifier.weight(1f),
-                                onClick = { blackoutMode.value = true }
+                                onClick = {
+                                    refreshHardwareCapabilities(cfg.lensId)
+                                    showMicSheet.value = true
+                                }
                             )
                         }
 
@@ -526,11 +546,104 @@ class MainActivity : ComponentActivity() {
                                 }
                             )
                             ControlTile(
-                                title = "Flash / Torch",
-                                subtitle = if (cfg.torch) "Torch: ON" else "Torch: OFF",
+                                title = "Run Background",
+                                subtitle = "Keep Video Live",
                                 modifier = Modifier.weight(1f),
-                                onClick = { applyManualConfig(cfg.copy(torch = !cfg.torch)) }
+                                onClick = {
+                                    if (!isStreaming.value) toggleStreaming()
+                                    moveTaskToBack(true)
+                                }
                             )
+                        }
+                    }
+                }
+            }
+
+
+            if (showCameraSheet.value) {
+                ModalBottomSheet(
+                    onDismissRequest = { showCameraSheet.value = false },
+                    containerColor = bgCard,
+                    contentColor = Color.White
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .padding(bottom = 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("Select Mobile Camera (${availableLenses.value.size})", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                        availableLenses.value.forEach { lens ->
+                            val isSel = (cfg.lensId == lens.id)
+                            Surface(
+                                color = if (isSel) Color(0x332563EB) else bgTile,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, if (isSel) accentYellow else borderSubtle),
+                                modifier = Modifier.fillMaxWidth().clickable {
+                                    applyManualConfig(cfg.copy(lensId = lens.id))
+                                    showCameraSheet.value = false
+                                }
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)
+                                ) {
+                                    Text(lens.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                    if (isSel) Text("✓ Active", color = accentYellow, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (showMicSheet.value) {
+                ModalBottomSheet(
+                    onDismissRequest = { showMicSheet.value = false },
+                    containerColor = bgCard,
+                    contentColor = Color.White
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .padding(bottom = 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Select Microphone", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                            FilterChip(
+                                selected = cfg.micEnabled,
+                                onClick = { applyManualConfig(cfg.copy(micEnabled = !cfg.micEnabled)) },
+                                label = { Text(if (cfg.micEnabled) "Mic Enabled" else "Mic Muted") }
+                            )
+                        }
+                        availableMics.value.forEach { mic ->
+                            val isSel = (cfg.micId == mic.id && cfg.micEnabled)
+                            Surface(
+                                color = if (isSel) Color(0x332563EB) else bgTile,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, if (isSel) accentYellow else borderSubtle),
+                                modifier = Modifier.fillMaxWidth().clickable {
+                                    applyManualConfig(cfg.copy(micId = mic.id, micEnabled = true))
+                                    showMicSheet.value = false
+                                }
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)
+                                ) {
+                                    Text(mic.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                    if (isSel) Text("✓ Active", color = accentYellow, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                }
+                            }
                         }
                     }
                 }
@@ -696,10 +809,12 @@ class MainActivity : ComponentActivity() {
         ContextCompat.startForegroundService(this, Intent(this, StreamingForegroundService::class.java))
         transport.connect(targetHost.trim(), token)
         encoderEngine.start(cfg)
+        if (cfg.micEnabled) micStreamer.start(cfg.micId)
         isStreaming.value = true
     }
 
     private fun stopStreaming() {
+        micStreamer.stop()
         encoderEngine.stop()
         transport.disconnect()
         stopService(Intent(this, StreamingForegroundService::class.java))
@@ -715,7 +830,11 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        stopStreaming()
+        if (!isStreaming.value) {
+            micStreamer.stop()
+            encoderEngine.stop()
+            transport.disconnect()
+        }
         super.onDestroy()
     }
 }

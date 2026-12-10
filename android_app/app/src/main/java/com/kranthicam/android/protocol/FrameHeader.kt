@@ -7,6 +7,7 @@ object ProtocolConstants {
     const val MAGIC: Int = 0x5354434D
     const val VERSION: Byte = 0x01
     const val STREAM_H264: Byte = 0x01
+    const val STREAM_PCM16: Byte = 0x03
     const val HEADER_SIZE: Int = 24
     const val PORT_CONTROL: Int = 8443
     const val PORT_MEDIA: Int = 8444
@@ -52,6 +53,8 @@ enum class BitratePreset(val label: String, val kbps: Int) {
 
 data class CameraControlConfig(
     val lensId: String = "0",
+    val micId: Int = 0,
+    val micEnabled: Boolean = true,
     val width: Int = 1920,
     val height: Int = 1080,
     val fps: Int = 30,

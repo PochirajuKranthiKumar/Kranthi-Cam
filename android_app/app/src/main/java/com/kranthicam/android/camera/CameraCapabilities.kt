@@ -3,6 +3,8 @@ package com.kranthicam.android.camera
 import android.content.Context
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.media.MediaCodec
 import android.util.Size
 import org.json.JSONArray
@@ -15,6 +17,12 @@ data class LensInfo(
     val hasFlash: Boolean,
     val minIso: Int,
     val maxIso: Int
+)
+
+data class MicInfo(
+    val id: Int,
+    val name: String,
+    val typeLabel: String
 )
 
 data class SupportedResolution(
@@ -40,20 +48,47 @@ object CameraCapabilityProbe {
             val hasFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
             val isoRange = chars.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
             val label = when {
-                facing == "front" -> "Front ($id)"
-                fl in 0.1f..2.6f -> "Ultra-Wide ($id)"
-                fl > 7.5f -> "Telephoto ($id)"
-                else -> "Rear Wide ($id)"
+                facing == "front" -> "Front Camera ($id)"
+                fl in 0.1f..2.6f -> "Ultra-Wide Cam ($id)"
+                fl > 7.5f -> "Telephoto Cam ($id)"
+                else -> "Main Rear Cam ($id)"
             }
             result.add(LensInfo(id, label, facing, hasFlash, isoRange?.lower ?: 50, isoRange?.upper ?: 3200))
         }
         return result
     }
 
-    /**
-     * Queries the mobile device's Camera2 StreamConfigurationMap for every video resolution
-     * supported by MediaCodec on the given lensId (sorted highest to lowest).
-     */
+    fun enumerateMicrophones(context: Context): List<MicInfo> {
+        val list = mutableListOf<MicInfo>()
+        try {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val inputs = am.getDevices(AudioManager.GET_DEVICES_INPUTS)
+            for (dev in inputs) {
+                val typeName = when (dev.type) {
+                    AudioDeviceInfo.TYPE_BUILTIN_MIC -> "Built-in Mic"
+                    AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET -> "Bluetooth Mic"
+                    AudioDeviceInfo.TYPE_WIRED_HEADSET -> "Wired Headset Mic"
+                    AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET -> "USB Mic"
+                    AudioDeviceInfo.TYPE_TELEPHONY -> "Telephony Mic"
+                    AudioDeviceInfo.TYPE_CAMCORDER -> "Camcorder Mic"
+                    else -> "Audio Input"
+                }
+                val product = dev.productName?.toString()?.trim().orEmpty()
+                val displayName = if (product.isNotEmpty() && !product.equals(typeName, ignoreCase = true)) {
+                    "$product ($typeName)"
+                } else {
+                    "$typeName #${dev.id}"
+                }
+                list.add(MicInfo(id = dev.id, name = displayName, typeLabel = typeName))
+            }
+        } catch (_: Exception) {}
+
+        if (list.isEmpty()) {
+            list.add(MicInfo(id = 0, name = "Default Phone Microphone", typeLabel = "Built-in Mic"))
+        }
+        return list
+    }
+
     fun enumerateSupportedResolutions(context: Context, lensId: String): List<SupportedResolution> {
         val fallback = listOf(
             SupportedResolution(1920, 1080, "1080p Full HD", "1920×1080"),
@@ -95,9 +130,6 @@ object CameraCapabilityProbe {
         }
     }
 
-    /**
-     * Queries the actual FPS upper bounds supported by the given lensId.
-     */
     fun enumerateSupportedFps(context: Context, lensId: String): List<Int> {
         val fallback = listOf(24, 30, 60)
         return try {
@@ -124,6 +156,18 @@ object CameraCapabilityProbe {
                 put("name", l.name)
                 put("facing", l.facing)
                 put("has_flash", l.hasFlash)
+            })
+        }
+        return arr
+    }
+
+    fun micsToJson(mics: List<MicInfo>): JSONArray {
+        val arr = JSONArray()
+        for (m in mics) {
+            arr.put(JSONObject().apply {
+                put("id", m.id)
+                put("name", m.name)
+                put("type", m.typeLabel)
             })
         }
         return arr

@@ -19,6 +19,7 @@ from kranthi_cam.protocol import (
     PORT_CONTROL,
     PORT_MEDIA,
     STREAM_H264,
+    STREAM_PCM16,
     decode_control_length,
     encode_control_frame,
 )
@@ -42,6 +43,7 @@ class MobileTelemetry:
     device_name: str = "No Device Connected"
     transport: str = "Wi-Fi"
     lenses: List[Dict[str, Any]] = field(default_factory=list)
+    microphones: List[Dict[str, Any]] = field(default_factory=list)
     supported_resolutions: List[Dict[str, Any]] = field(default_factory=list)
     width: int = 0
     height: int = 0
@@ -63,6 +65,10 @@ class KranthiNetworkServer:
         self._decoder = H264StreamDecoder()
         self._frame_lock = threading.Lock()
         self._latest_frame: Optional[np.ndarray] = None
+        self._audio_lock = threading.Lock()
+        self._latest_pcm: Optional[bytes] = None
+        self._audio_out_stream = None
+        self._audio_enabled = True
         self._frame_times: List[float] = []
         self._last_seq: Optional[int] = None
 
@@ -89,6 +95,28 @@ class KranthiNetworkServer:
         self._unregister_mdns()
         if self._loop and self._loop.is_running():
             self._loop.call_soon_threadsafe(self._loop.stop)
+
+    def set_audio_output_enabled(self, enabled: bool) -> None:
+        self._audio_enabled = enabled
+
+    def _play_pcm_chunk(self, pcm_bytes: bytes) -> None:
+        if not self._audio_enabled or not pcm_bytes:
+            return
+        with self._audio_lock:
+            self._latest_pcm = pcm_bytes
+            try:
+                import sounddevice as sd
+                if self._audio_out_stream is None:
+                    self._audio_out_stream = sd.RawOutputStream(
+                        samplerate=48000,
+                        channels=1,
+                        dtype="int16",
+                        blocksize=960,
+                    )
+                    self._audio_out_stream.start()
+                self._audio_out_stream.write(pcm_bytes)
+            except Exception:
+                pass
 
     def get_latest_frame(self) -> Optional[np.ndarray]:
         with self._frame_lock:
@@ -180,6 +208,7 @@ class KranthiNetworkServer:
             self.telemetry.platform = data.get("platform", "mobile")
             self.telemetry.device_name = data.get("device_name", "Mobile Camera")
             self.telemetry.lenses = data.get("lenses", [])
+            self.telemetry.microphones = data.get("microphones", [])
             self.telemetry.supported_resolutions = data.get("supported_resolutions", [])
             self.telemetry.battery = data.get("battery")
             self.telemetry.charging = data.get("charging")
@@ -211,7 +240,9 @@ class KranthiNetworkServer:
                     self.send_control({"type": "request_keyframe", "reason": "seq_gap"})
                 self._last_seq = hdr.seq_num
 
-                if hdr.stream_type == STREAM_H264:
+                if hdr.stream_type == STREAM_PCM16:
+                    self._play_pcm_chunk(payload)
+                elif hdr.stream_type == STREAM_H264:
                     frame = self._decoder.decode_nal(payload, is_config=hdr.is_config, is_keyframe=hdr.is_keyframe)
                     if frame is not None:
                         now = time.time()

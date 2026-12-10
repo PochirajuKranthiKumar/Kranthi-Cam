@@ -236,6 +236,20 @@ class StreamTransportClient(
         }, "KranthiTransportLoop").start()
     }
 
+    fun sendPcmAudio(pcmBytes: ByteArray, ptsUs: Long) {
+        val out = mediaOut ?: return
+        synchronized(mediaLock) {
+            try {
+                val hdr = FrameHeaderEncoder.pack(headerBuf, ProtocolConstants.STREAM_PCM16, 0, ptsUs, pcmBytes.size, seqNum.getAndIncrement())
+                out.write(hdr)
+                out.write(pcmBytes)
+                out.flush()
+            } catch (_: Exception) {
+                closeSockets()
+            }
+        }
+    }
+
     fun sendMediaNal(payload: ByteArray, flags: Int, ptsUs: Long) {
         val out = mediaOut ?: return
         synchronized(mediaLock) {
@@ -264,6 +278,7 @@ class StreamTransportClient(
 
     private fun sendHandshake(token: String) {
         val lenses = CameraCapabilityProbe.enumerateLenses(context)
+        val mics = CameraCapabilityProbe.enumerateMicrophones(context)
         val resList = CameraCapabilityProbe.enumerateSupportedResolutions(context, lastConfig.lensId)
         val (bat, charging) = readBattery()
         sendControlJson(JSONObject().apply {
@@ -272,6 +287,7 @@ class StreamTransportClient(
             put("platform", "android")
             put("device_name", "${Build.MANUFACTURER} ${Build.MODEL}")
             put("lenses", CameraCapabilityProbe.lensesToJson(lenses))
+            put("microphones", CameraCapabilityProbe.micsToJson(mics))
             put("supported_resolutions", CameraCapabilityProbe.resolutionsToJson(resList))
             put("iso_range", JSONArray(listOf(lenses.firstOrNull()?.minIso ?: 50, lenses.firstOrNull()?.maxIso ?: 3200)))
             put("battery", bat)
@@ -292,6 +308,8 @@ class StreamTransportClient(
                 "set_camera_config" -> {
                     lastConfig = lastConfig.copy(
                         lensId = json.optString("lens_id", lastConfig.lensId),
+                        micId = json.optInt("mic_id", lastConfig.micId),
+                        micEnabled = json.optBoolean("mic_enabled", lastConfig.micEnabled),
                         width = json.optInt("width", lastConfig.width),
                         height = json.optInt("height", lastConfig.height),
                         fps = json.optInt("fps", lastConfig.fps),
