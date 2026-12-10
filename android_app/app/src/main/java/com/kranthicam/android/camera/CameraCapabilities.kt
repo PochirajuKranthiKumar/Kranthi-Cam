@@ -70,7 +70,6 @@ object CameraCapabilityProbe {
                     AudioDeviceInfo.TYPE_WIRED_HEADSET -> "Wired Headset Mic"
                     AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET -> "USB Mic"
                     AudioDeviceInfo.TYPE_TELEPHONY -> "Telephony Mic"
-                    AudioDeviceInfo.TYPE_CAMCORDER -> "Camcorder Mic"
                     else -> "Audio Input"
                 }
                 val product = dev.productName?.toString()?.trim().orEmpty()
