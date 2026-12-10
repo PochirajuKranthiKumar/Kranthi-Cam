@@ -74,7 +74,7 @@ class KranthiNetworkServer:
         self._running = False
 
     def qr_payload_json(self) -> str:
-        return json.dumps({"ip": self.lan_ip, "c": self.ctrl_port, "m": self.media_port}, separators=(",", ":"))
+        return json.dumps({"ip": self.lan_ip, "c": self.control_port, "m": self.media_port}, separators=(",", ":"))
 
     def start(self) -> None:
         if self._running:

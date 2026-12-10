@@ -1,4 +1,4 @@
-"""PyQt6 Modern Dark-Navy Studio Window for Kranthi Cam v3.4 (Native Windows 11 Camera)."""
+"""PyQt6 Modern Dark-Navy Studio Window for Kranthi Cam v3.3 (Native Windows 11 Camera)."""
 
 import io
 from pathlib import Path
@@ -269,7 +269,7 @@ QStatusBar {
 class KranthiCamStudioWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Kranthi Cam Studio v3.7 — Native Windows 11 Camera")
+        self.setWindowTitle("Kranthi Cam Studio v3.8 — Native Windows 11 Camera")
         self.resize(1380, 840)
         self.setStyleSheet(STUDIO_QSS)
 
@@ -332,8 +332,10 @@ class KranthiCamStudioWindow(QMainWindow):
         )
         header.addWidget(self.vcam_pill)
 
-        # Android-matched Kranthi-Cam logo + title on top-right
-        brand_row = QHBoxLayout()
+        brand_wrap = QWidget()
+        brand_wrap.setStyleSheet("background:transparent;")
+        brand_row = QHBoxLayout(brand_wrap)
+        brand_row.setContentsMargins(0, 0, 0, 0)
         brand_row.setSpacing(10)
 
         brand_col = QVBoxLayout()
@@ -351,19 +353,16 @@ class KranthiCamStudioWindow(QMainWindow):
         brand_col.addWidget(brand_sub)
         brand_row.addLayout(brand_col)
 
-        lens_file = Path(get_bundled_resource_dir("assets")) / "kranthi_cam_icon.png"
-        if lens_file.is_file():
-            lens_badge = QLabel()
-            lens_badge.setPixmap(
-                QPixmap(str(lens_file)).scaled(42, 42, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        logo_file = Path(get_bundled_resource_dir("assets")) / "kranthi_cam_icon.png"
+        if logo_file.is_file():
+            logo_badge = QLabel()
+            logo_badge.setPixmap(
+                QPixmap(str(logo_file)).scaled(42, 42, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
             )
-            lens_badge.setFixedSize(44, 44)
-            lens_badge.setStyleSheet("background:#131D36; border:1px solid #283A63; border-radius:22px; padding:2px;")
-            brand_row.addWidget(lens_badge)
+            logo_badge.setFixedSize(44, 44)
+            logo_badge.setStyleSheet("background:#131D36; border:1px solid #283A63; border-radius:22px; padding:2px;")
+            brand_row.addWidget(logo_badge)
 
-        brand_wrap = QWidget()
-        brand_wrap.setLayout(brand_row)
-        brand_wrap.setStyleSheet("background:transparent;")
         header.addWidget(brand_wrap)
 
         outer.addLayout(header)
@@ -441,7 +440,7 @@ class KranthiCamStudioWindow(QMainWindow):
         workspace.addWidget(scroll)
         outer.addLayout(workspace, stretch=1)
 
-        self.statusBar().showMessage("Kranthi Cam Studio v3.7 • Ready")
+        self.statusBar().showMessage("Kranthi Cam Studio v3.8 • Ready")
 
     def _make_card(self, title: str, collapsible: bool = False, expanded: bool = True) -> Tuple[QFrame, QVBoxLayout]:
         card = QFrame()
@@ -647,12 +646,7 @@ class KranthiCamStudioWindow(QMainWindow):
     # Actions & Live Telemetry
     # ------------------------------------------------------------------
     def _render_qr(self) -> None:
-        qr = qrcode.QRCode(
-            version=None,
-            error_correction=qrcode.constants.ERROR_CORRECT_L,
-            box_size=7,
-            border=2,
-        )
+        qr = qrcode.QRCode(border=1, box_size=4)
         qr.add_data(self.server.qr_payload_json())
         qr.make(fit=True)
         buf = io.BytesIO()
@@ -714,7 +708,6 @@ class KranthiCamStudioWindow(QMainWindow):
                 "padding:6px 14px; color:#86EFAC; font-weight:700;"
             )
             self.drv_val.setText(self.output.active_backend_label or "Active")
-            self.pair_hint_lbl.setText("Point Kranthi Cam on your phone at the QR code over the same Wi-Fi network for instant pairing.")
         else:
             self.vcam_btn.setText("Start 'Kranthi Cam' Camera")
             self.vcam_btn.setObjectName("PrimaryBtn")
@@ -785,7 +778,7 @@ class KranthiCamStudioWindow(QMainWindow):
             self.dev_val.setText(t.device_name)
             self.stat_val.setText(f"{t.width}×{t.height} @ {t.fps:.1f} FPS")
             self.statusBar().showMessage(
-                f"Kranthi Cam Studio v3.7 • {t.device_name} (Wi-Fi / LAN) • {t.width}×{t.height} @ {t.fps:.1f}fps • Output {self.cfg.out_width}×{self.cfg.out_height}"
+                f"Kranthi Cam Studio v3.8 • {t.device_name} (Wi-Fi / LAN) • {t.width}×{t.height} @ {t.fps:.1f}fps • Output {self.cfg.out_width}×{self.cfg.out_height}"
             )
             sig = [(int(r.get("width", 0)), int(r.get("height", 0))) for r in t.supported_resolutions]
             if sig and sig != self._last_res_signature:
