@@ -1,17 +1,16 @@
-"""PyQt6 Modern Dark-Navy Studio Window for Kranthi Cam v3.2 (Native Windows 11 Camera)."""
+"""PyQt6 Modern Dark-Navy Studio Window for Kranthi Cam v3.3 (Native Windows 11 Camera)."""
 
 import io
 from pathlib import Path
 import sys
-from typing import List, Optional, Tuple
+from typing import List, Tuple
 
 import cv2
-import numpy as np
 import qrcode
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QIcon, QImage, QPixmap
 from PyQt6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QFileDialog, QFrame,
+    QApplication, QCheckBox, QComboBox, QFrame,
     QHBoxLayout, QLabel, QMainWindow, QMessageBox,
     QPushButton, QScrollArea, QSlider, QVBoxLayout, QWidget,
 )
@@ -25,6 +24,94 @@ def get_bundled_resource_dir(subdir: str) -> str:
     base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent.parent))
     target = base / subdir
     return str(target) if target.exists() else ""
+
+
+def enumerate_display_resolutions() -> List[Tuple[str, int, int]]:
+    """Collect display resolutions supported by connected display(s), sorted highest to lowest."""
+    res_set = set()
+
+    app = QApplication.instance()
+    if app is not None:
+        try:
+            for scr in app.screens():
+                geo = scr.geometry()
+                if geo.width() >= 320 and geo.height() >= 240:
+                    res_set.add((int(geo.width()), int(geo.height())))
+                phys = scr.physicalSize()
+                if phys.width() >= 320 and phys.height() >= 240:
+                    res_set.add((int(phys.width()), int(phys.height())))
+        except Exception:
+            pass
+
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            class DEVMODEW(ctypes.Structure):
+                _fields_ = [
+                    ("dmDeviceName", wintypes.WCHAR * 32),
+                    ("dmSpecVersion", wintypes.WORD),
+                    ("dmDriverVersion", wintypes.WORD),
+                    ("dmSize", wintypes.WORD),
+                    ("dmDriverExtra", wintypes.WORD),
+                    ("dmFields", wintypes.DWORD),
+                    ("dmPositionX", wintypes.LONG),
+                    ("dmPositionY", wintypes.LONG),
+                    ("dmDisplayOrientation", wintypes.DWORD),
+                    ("dmDisplayFixedOutput", wintypes.DWORD),
+                    ("dmColor", wintypes.SHORT),
+                    ("dmDuplex", wintypes.SHORT),
+                    ("dmYResolution", wintypes.SHORT),
+                    ("dmTTOption", wintypes.SHORT),
+                    ("dmCollate", wintypes.SHORT),
+                    ("dmFormName", wintypes.WCHAR * 32),
+                    ("dmLogPixels", wintypes.WORD),
+                    ("dmBitsPerPel", wintypes.DWORD),
+                    ("dmPelsWidth", wintypes.DWORD),
+                    ("dmPelsHeight", wintypes.DWORD),
+                    ("dmDisplayFlags", wintypes.DWORD),
+                    ("dmDisplayFrequency", wintypes.DWORD),
+                ]
+
+            enum_display_settings = ctypes.windll.user32.EnumDisplaySettingsW
+            enum_display_settings.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(DEVMODEW)]
+            enum_display_settings.restype = wintypes.BOOL
+
+            mode = DEVMODEW()
+            mode.dmSize = ctypes.sizeof(DEVMODEW)
+            idx = 0
+            while enum_display_settings(None, idx, ctypes.byref(mode)):
+                mw, mh = int(mode.dmPelsWidth), int(mode.dmPelsHeight)
+                if 640 <= mw <= 7680 and 360 <= mh <= 4320:
+                    res_set.add((mw, mh))
+                idx += 1
+                if idx > 2048:
+                    break
+        except Exception:
+            pass
+
+    if not res_set:
+        res_set = {(1280, 720), (1920, 1080), (2560, 1440), (3840, 2160)}
+
+    sorted_res = sorted(res_set, key=lambda pair: (pair[0] * pair[1], pair[0]), reverse=True)
+    result: List[Tuple[str, int, int]] = []
+    for w, h in sorted_res:
+        tag = f"{w}×{h}"
+        if w == 3840 and h == 2160:
+            label = f"4K UHD ({tag})"
+        elif w == 3440 and h == 1440:
+            label = f"UWQHD ({tag})"
+        elif w == 2560 and h == 1440:
+            label = f"1440p QHD ({tag})"
+        elif w == 1920 and h == 1080:
+            label = f"1080p Full HD ({tag})"
+        elif w == 1280 and h == 720:
+            label = f"720p HD ({tag})"
+        else:
+            label = f"{h}p ({tag})"
+        result.append((label, w, h))
+    return result
 
 
 STUDIO_QSS = """
@@ -182,7 +269,7 @@ QStatusBar {
 class KranthiCamStudioWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Kranthi Cam Studio v3.2 — Native Windows 11 Camera")
+        self.setWindowTitle("Kranthi Cam Studio v3.3 — Native Windows 11 Camera")
         self.resize(1380, 840)
         self.setStyleSheet(STUDIO_QSS)
 
@@ -191,14 +278,15 @@ class KranthiCamStudioWindow(QMainWindow):
             self.setWindowIcon(QIcon(str(ico_file)))
 
         self.cfg = StudioConfig()
+        self.cfg.source_type = "mobile"
         self.server = KranthiNetworkServer()
         self.pipeline = VideoPipeline()
         self.output = VirtualCameraAndRecorder()
-        self._webcam: Optional[cv2.VideoCapture] = None
-        self._last_frame: Optional[np.ndarray] = None
+        self._last_frame = None
         self._torch_on = False
         self._blackout_on = False
         self._last_res_signature: List[Tuple[int, int]] = []
+        self._grade_sliders: List[Tuple[QSlider, QLabel, int]] = []
 
         self._build_ui()
         self.server.start()
@@ -328,7 +416,7 @@ class KranthiCamStudioWindow(QMainWindow):
         workspace.addWidget(scroll)
         outer.addLayout(workspace, stretch=1)
 
-        self.statusBar().showMessage("Kranthi Cam Studio v3.2 • Ready")
+        self.statusBar().showMessage("Kranthi Cam Studio v3.3 • Ready")
 
     def _make_card(self, title: str, collapsible: bool = False, expanded: bool = True) -> Tuple[QFrame, QVBoxLayout]:
         card = QFrame()
@@ -386,9 +474,7 @@ class KranthiCamStudioWindow(QMainWindow):
 
         self.src_combo = QComboBox()
         self.src_combo.addItem("Source: Mobile App (Android / iOS)", "mobile")
-        self.src_combo.addItem("Source: Local USB Webcam #0", "webcam:0")
-        self.src_combo.addItem("Source: Standby Slate", "standby")
-        self.src_combo.currentIndexChanged.connect(self._on_source_change)
+        self.src_combo.setEnabled(False)
         l.addWidget(self.src_combo)
 
         self.phone_res_combo = QComboBox()
@@ -397,8 +483,16 @@ class KranthiCamStudioWindow(QMainWindow):
         l.addWidget(self.phone_res_combo)
 
         self.res_combo = QComboBox()
-        self.res_combo.addItem("PC Output: 720p (1280×720)", (1280, 720))
-        self.res_combo.addItem("PC Output: 1080p (1920×1080)", (1920, 1080))
+        display_modes = enumerate_display_resolutions()
+        default_idx = 0
+        for idx, (label, w, h) in enumerate(display_modes):
+            self.res_combo.addItem(f"PC Output: {label}", (w, h))
+            if (w, h) == (1280, 720):
+                default_idx = idx
+        self.res_combo.setCurrentIndex(default_idx)
+        init_w, init_h = self.res_combo.currentData()
+        self.cfg.out_width = init_w
+        self.cfg.out_height = init_h
         self.res_combo.currentIndexChanged.connect(self._on_output_res_change)
         l.addWidget(self.res_combo)
         return card
@@ -440,22 +534,42 @@ class KranthiCamStudioWindow(QMainWindow):
 
     def _card_color_grading(self) -> QFrame:
         card, l = self._make_card("Color Grading & 3D LUT", collapsible=True, expanded=False)
-        self._slider(l, "Brightness", -80, 80, 0, lambda v: setattr(self.cfg, "brightness", float(v)))
-        self._slider(l, "Contrast (%)", 50, 200, 100, lambda v: setattr(self.cfg, "contrast", v / 100.0))
-        self._slider(l, "Saturation (%)", 0, 200, 100, lambda v: setattr(self.cfg, "saturation", v / 100.0))
-        self._slider(l, "Temperature", -50, 50, 0, lambda v: setattr(self.cfg, "temperature", float(v)))
-        self._slider(l, "Sharpen (%)", 0, 100, 0, lambda v: setattr(self.cfg, "sharpen", v / 100.0))
+        self._grade_sliders.clear()
 
-        row = QHBoxLayout()
-        lut_btn = QPushButton("Load 3D LUT (.cube)")
-        lut_btn.clicked.connect(self._pick_lut)
-        clr_btn = QPushButton("Clear LUT")
-        clr_btn.clicked.connect(lambda: setattr(self.cfg, "lut_path", ""))
-        row.addWidget(lut_btn)
-        row.addWidget(clr_btn)
-        l.addLayout(row)
-        self._slider(l, "LUT Intensity (%)", 0, 100, 80, lambda v: setattr(self.cfg, "lut_intensity", v / 100.0))
+        s_bright, l_bright = self._slider(l, "Brightness", -80, 80, 0, lambda v: setattr(self.cfg, "brightness", float(v)))
+        s_cont, l_cont = self._slider(l, "Contrast (%)", 50, 200, 100, lambda v: setattr(self.cfg, "contrast", v / 100.0))
+        s_sat, l_sat = self._slider(l, "Saturation (%)", 0, 200, 100, lambda v: setattr(self.cfg, "saturation", v / 100.0))
+        s_temp, l_temp = self._slider(l, "Temperature", -50, 50, 0, lambda v: setattr(self.cfg, "temperature", float(v)))
+        s_sharp, l_sharp = self._slider(l, "Sharpen (%)", 0, 100, 0, lambda v: setattr(self.cfg, "sharpen", v / 100.0))
+        s_lut, l_lut = self._slider(l, "LUT Intensity (%)", 0, 100, 80, lambda v: setattr(self.cfg, "lut_intensity", v / 100.0))
+
+        self._grade_sliders = [
+            (s_bright, l_bright, 0),
+            (s_cont, l_cont, 100),
+            (s_sat, l_sat, 100),
+            (s_temp, l_temp, 0),
+            (s_sharp, l_sharp, 0),
+            (s_lut, l_lut, 80),
+        ]
+
+        reset_btn = QPushButton("Restore Default")
+        reset_btn.clicked.connect(self._restore_default_grading)
+        l.addWidget(reset_btn)
         return card
+
+    def _restore_default_grading(self) -> None:
+        self.cfg.brightness = 0.0
+        self.cfg.contrast = 1.0
+        self.cfg.saturation = 1.0
+        self.cfg.temperature = 0.0
+        self.cfg.sharpen = 0.0
+        self.cfg.lut_intensity = 0.8
+        for sl, val_lbl, default_val in self._grade_sliders:
+            sl.blockSignals(True)
+            sl.setValue(default_val)
+            val_lbl.setText(str(default_val))
+            sl.blockSignals(False)
+        self.statusBar().showMessage("Color grading & LUT intensity restored to default", 2500)
 
     def _card_pairing_qr(self) -> QFrame:
         card, l = self._make_card("Pair Smartphone (Wi-Fi / LAN)", collapsible=True, expanded=True)
@@ -481,13 +595,13 @@ class KranthiCamStudioWindow(QMainWindow):
         row.addLayout(info_col, stretch=1)
         l.addLayout(row)
 
-        self.pair_hint_lbl = QLabel("Scan QR in Kranthi Cam Android app or enter the PC LAN IP above to connect over Wi-Fi.")
+        self.pair_hint_lbl = QLabel("Scan QR in Kranthi Cam Android app or use the PC LAN IP above to connect over Wi-Fi.")
         self.pair_hint_lbl.setObjectName("MutedLabel")
         self.pair_hint_lbl.setWordWrap(True)
         l.addWidget(self.pair_hint_lbl)
         return card
 
-    def _slider(self, layout: QVBoxLayout, label: str, mn: int, mx: int, init: int, cb) -> None:
+    def _slider(self, layout: QVBoxLayout, label: str, mn: int, mx: int, init: int, cb) -> Tuple[QSlider, QLabel]:
         row = QHBoxLayout()
         lbl = QLabel(label)
         lbl.setObjectName("MutedLabel")
@@ -502,6 +616,7 @@ class KranthiCamStudioWindow(QMainWindow):
         sl.setValue(init)
         sl.valueChanged.connect(lambda v: (val.setText(str(v)), cb(v)))
         layout.addWidget(sl)
+        return sl, val
 
     # ------------------------------------------------------------------
     # Actions & Live Telemetry
@@ -548,24 +663,12 @@ class KranthiCamStudioWindow(QMainWindow):
         self._blackout_on = not self._blackout_on
         self._send_cam_cfg({"blackout": self._blackout_on})
 
-    def _pick_lut(self) -> None:
-        p, _ = QFileDialog.getOpenFileName(self, "Select 3D LUT", get_bundled_resource_dir("luts"), "Cube LUT (*.cube)")
-        if p:
-            self.cfg.lut_path = p
-
-    def _on_source_change(self) -> None:
-        src = self.src_combo.currentData()
-        self.cfg.source_type = src
-        if self._webcam:
-            self._webcam.release()
-            self._webcam = None
-        if src.startswith("webcam:"):
-            self._webcam = cv2.VideoCapture(int(src.split(":")[1]), cv2.CAP_DSHOW if sys.platform == "win32" else cv2.CAP_ANY)
-
     def _on_output_res_change(self) -> None:
-        w, h = self.res_combo.currentData()
-        self.cfg.out_width = w
-        self.cfg.out_height = h
+        data = self.res_combo.currentData()
+        if data and isinstance(data, tuple):
+            w, h = data
+            self.cfg.out_width = int(w)
+            self.cfg.out_height = int(h)
 
     def _try_auto_start_vcam(self) -> None:
         ok, msg = self.output.start_vcam(self.cfg.out_width, self.cfg.out_height, self.cfg.out_fps)
@@ -623,13 +726,7 @@ class KranthiCamStudioWindow(QMainWindow):
             self.statusBar().showMessage(f"Snapshot saved: {p}", 3500)
 
     def _on_tick(self) -> None:
-        raw = None
-        if self.cfg.source_type == "mobile":
-            raw = self.server.get_latest_frame()
-        elif self.cfg.source_type.startswith("webcam:") and self._webcam and self._webcam.isOpened():
-            ok, f = self._webcam.read()
-            raw = f if ok else None
-
+        raw = self.server.get_latest_frame()
         processed = self.pipeline.process(raw, self.cfg)
         self._last_frame = processed
         self.output.dispatch_frame(processed)
@@ -637,7 +734,13 @@ class KranthiCamStudioWindow(QMainWindow):
         rgb = cv2.cvtColor(processed, cv2.COLOR_BGR2RGB)
         h, w, ch = rgb.shape
         qimg = QImage(rgb.data, w, h, ch * w, QImage.Format.Format_RGB888).copy()
-        self.preview.setPixmap(QPixmap.fromImage(qimg).scaled(self.preview.size(), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+        self.preview.setPixmap(
+            QPixmap.fromImage(qimg).scaled(
+                self.preview.size(),
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        )
 
     def _update_hud(self) -> None:
         t = self.server.telemetry
@@ -651,7 +754,7 @@ class KranthiCamStudioWindow(QMainWindow):
             self.dev_val.setText(t.device_name)
             self.stat_val.setText(f"{t.width}×{t.height} @ {t.fps:.1f} FPS")
             self.statusBar().showMessage(
-                f"Kranthi Cam Studio v3.2 • {t.device_name} (Wi-Fi / LAN) • {t.width}×{t.height} @ {t.fps:.1f}fps • Output {self.cfg.out_width}×{self.cfg.out_height}"
+                f"Kranthi Cam Studio v3.3 • {t.device_name} (Wi-Fi / LAN) • {t.width}×{t.height} @ {t.fps:.1f}fps • Output {self.cfg.out_width}×{self.cfg.out_height}"
             )
             sig = [(int(r.get("width", 0)), int(r.get("height", 0))) for r in t.supported_resolutions]
             if sig and sig != self._last_res_signature:
@@ -676,8 +779,6 @@ class KranthiCamStudioWindow(QMainWindow):
         self._frame_timer.stop()
         self._hud_timer.stop()
         self.output.shutdown()
-        if self._webcam:
-            self._webcam.release()
         self.server.stop()
         super().closeEvent(event)
 

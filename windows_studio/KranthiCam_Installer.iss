@@ -1,10 +1,10 @@
-; Kranthi Cam v3.2 Windows Installer (Inno Setup 6)
+; Kranthi Cam v3.3 Windows Installer (Inno Setup 6)
 ; Features custom Kranthi-Cam Wizard Banner, App Icon, and Native Windows 11 Media Foundation Driver
 
 [Setup]
 AppId={{9A7B21E0-3D4C-4B21-88F0-KRANTHICAM01}
 AppName=Kranthi Cam
-AppVersion=3.2.0
+AppVersion=3.3.0
 AppPublisher=Kranthi Cam Studio
 DefaultDirName={autopf}\Kranthi Cam
 DefaultGroupName=Kranthi Cam
