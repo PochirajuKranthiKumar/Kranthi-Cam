@@ -1,6 +1,6 @@
 [Setup]
 AppName=Kranthi Cam
-AppVersion=3.4.0
+AppVersion=3.5.0
 AppPublisher=Kranthi Cam Studio
 DefaultDirName={autopf}\Kranthi Cam
 DefaultGroupName=Kranthi Cam
@@ -43,15 +43,30 @@ Filename: "regsvr32.exe"; Parameters: "/u /s ""{app}\driver\UnityCaptureFilter64
 Filename: "regsvr32.exe"; Parameters: "/u /s ""{app}\driver\UnityCaptureFilter32.dll"""; Flags: runhidden waituntilterminated
 
 [Code]
+type
+  TWinRect = record
+    Left: Longint;
+    Top: Longint;
+    Right: Longint;
+    Bottom: Longint;
+  end;
+
 var
   WizBgImage: TBitmapImage;
 
+function SystemParametersInfoW(
+  uiAction: UINT;
+  uiParam: UINT;
+  var pvParam: TWinRect;
+  fWinIni: UINT
+): BOOL; external 'SystemParametersInfoW@user32.dll stdcall';
+
 procedure FitWizardToScreen();
 var
-  WorkArea: TRect;
+  WorkArea: TWinRect;
   W, H: Integer;
 begin
-  if SystemParametersInfo(SPI_GETWORKAREA, 0, @WorkArea, 0) then
+  if SystemParametersInfoW($0030, 0, WorkArea, 0) then
   begin
     W := WorkArea.Right - WorkArea.Left;
     H := WorkArea.Bottom - WorkArea.Top;
