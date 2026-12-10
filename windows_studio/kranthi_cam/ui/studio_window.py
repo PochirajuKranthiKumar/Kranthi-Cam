@@ -269,7 +269,7 @@ QStatusBar {
 class KranthiCamStudioWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Kranthi Cam Studio v4.1 — Native Windows 11 Camera")
+        self.setWindowTitle("Kranthi Cam Studio v4.2 — Native Windows 11 Camera")
         self.resize(1380, 840)
         self.setStyleSheet(STUDIO_QSS)
 
@@ -286,6 +286,7 @@ class KranthiCamStudioWindow(QMainWindow):
         self._torch_on = False
         self._blackout_on = False
         self._last_res_signature: List[Tuple[int, int]] = []
+        self._stream_busy = False
         self._last_lenses_sig: List[str] = []
         self._last_mics_sig: List[str] = []
         self._grade_sliders: List[Tuple[QSlider, QLabel, int]] = []
@@ -302,7 +303,7 @@ class KranthiCamStudioWindow(QMainWindow):
         self._hud_timer.timeout.connect(self._update_hud)
         self._hud_timer.start(500)
 
-        QTimer.singleShot(600, self._try_auto_start_vcam)
+        QTimer.singleShot(300, self._try_auto_start_vcam)
 
     # ------------------------------------------------------------------
     # UI Construction
@@ -387,7 +388,7 @@ class KranthiCamStudioWindow(QMainWindow):
         dock_l.setContentsMargins(12, 10, 12, 10)
         dock_l.setSpacing(10)
 
-        self.vcam_btn = QPushButton("Start 'Kranthi Cam' Camera")
+        self.vcam_btn = QPushButton("Start Stream")
         self.vcam_btn.setObjectName("PrimaryBtn")
         self.vcam_btn.clicked.connect(self._toggle_vcam)
         dock_l.addWidget(self.vcam_btn)
@@ -443,7 +444,7 @@ class KranthiCamStudioWindow(QMainWindow):
         workspace.addWidget(scroll)
         outer.addLayout(workspace, stretch=1)
 
-        self.statusBar().showMessage("Kranthi Cam Studio v4.1 • Ready")
+        self.statusBar().showMessage("Kranthi Cam Studio v4.2 • Ready")
 
     def _make_card(self, title: str, collapsible: bool = False, expanded: bool = True) -> Tuple[QFrame, QVBoxLayout]:
         card = QFrame()
@@ -732,39 +733,44 @@ class KranthiCamStudioWindow(QMainWindow):
         ok, msg = self.output.start_vcam(self.cfg.out_width, self.cfg.out_height, self.cfg.out_fps)
         self._sync_vcam_ui(ok, msg)
 
-    def _sync_vcam_ui(self, active: bool, msg: str) -> None:
+    def _sync_vcam_ui(self, active: bool, msg: str = "") -> None:
         if active:
-            self.vcam_btn.setText("Stop 'Kranthi Cam' Camera")
+            self.vcam_btn.setText("Stop Stream")
             self.vcam_btn.setObjectName("DangerBtn")
-            self.vcam_pill.setText(f"● {self.output.active_device_name} (LIVE)")
+            self.vcam_pill.setText("● Stream: Live")
             self.vcam_pill.setStyleSheet(
                 "background:#0F2E22; border:1px solid #22C55E; border-radius:16px;"
                 "padding:6px 14px; color:#86EFAC; font-weight:700;"
             )
-            self.drv_val.setText(self.output.active_backend_label or "Active")
+            self.drv_val.setText(self.output.active_backend_label or "Live")
         else:
-            self.vcam_btn.setText("Start 'Kranthi Cam' Camera")
+            self.vcam_btn.setText("Start Stream")
             self.vcam_btn.setObjectName("PrimaryBtn")
-            self.vcam_pill.setText("● Camera: Off")
+            self.vcam_pill.setText("● Stream: Stopped")
             self.vcam_pill.setStyleSheet(
                 "background:#131D36; border:1px solid #283A63; border-radius:16px;"
                 "padding:6px 14px; color:#94A3B8; font-weight:600;"
             )
             self.drv_val.setText("Stopped")
-            if msg:
-                self.pair_hint_lbl.setText("Point Kranthi Cam on your phone at the QR code over the same Wi-Fi network for instant pairing.")
         self.vcam_btn.style().unpolish(self.vcam_btn)
         self.vcam_btn.style().polish(self.vcam_btn)
+        self.vcam_btn.update()
 
     def _toggle_vcam(self) -> None:
-        if self.output.vcam_active:
-            self.output.stop_vcam()
-            self._sync_vcam_ui(False, "")
-        else:
-            ok, msg = self.output.start_vcam(self.cfg.out_width, self.cfg.out_height, self.cfg.out_fps)
-            self._sync_vcam_ui(ok, msg)
-            if not ok:
-                QMessageBox.warning(self, "Kranthi Cam Native Camera", msg)
+        if self._stream_busy:
+            return
+        self._stream_busy = True
+        try:
+            if self.output.stream_active:
+                self.output.stop_vcam()
+                self._sync_vcam_ui(False, "Stopped")
+                self.statusBar().showMessage("Stream stopped", 2500)
+            else:
+                ok, msg = self.output.start_vcam(self.cfg.out_width, self.cfg.out_height, self.cfg.out_fps)
+                self._sync_vcam_ui(ok, msg)
+                self.statusBar().showMessage("Stream started", 2500)
+        finally:
+            self._stream_busy = False
 
     def _toggle_record(self) -> None:
         if self.output.recording:
@@ -833,7 +839,7 @@ class KranthiCamStudioWindow(QMainWindow):
                 self.phone_mic_combo.blockSignals(False)
             self.stat_val.setText(f"{t.width}×{t.height} @ {t.fps:.1f} FPS")
             self.statusBar().showMessage(
-                f"Kranthi Cam Studio v4.1 • {t.device_name} (Wi-Fi / LAN) • {t.width}×{t.height} @ {t.fps:.1f}fps • Output {self.cfg.out_width}×{self.cfg.out_height}"
+                f"Kranthi Cam Studio v4.2 • {t.device_name} (Wi-Fi / LAN) • {t.width}×{t.height} @ {t.fps:.1f}fps • Output {self.cfg.out_width}×{self.cfg.out_height}"
             )
             sig = [(int(r.get("width", 0)), int(r.get("height", 0))) for r in t.supported_resolutions]
             if sig and sig != self._last_res_signature:
