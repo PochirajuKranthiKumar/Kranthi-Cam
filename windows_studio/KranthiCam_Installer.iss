@@ -4,7 +4,7 @@
 [Setup]
 AppId={{9A7B21E0-3D4C-4B21-88F0-KRANTHICAM01}
 AppName=Kranthi Cam
-AppVersion=3.8.0
+AppVersion=3.9.0
 AppPublisher=Kranthi Cam Studio
 DefaultDirName={autopf}\Kranthi Cam
 DefaultGroupName=Kranthi Cam
