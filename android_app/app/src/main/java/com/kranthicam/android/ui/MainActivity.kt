@@ -56,13 +56,16 @@ class MainActivity : ComponentActivity() {
     private var showMicSheet = mutableStateOf(false)
     private lateinit var transport: StreamTransportClient
 
-    private var statusState = mutableStateOf("Auto-Discovering PC...")
+    private var statusState = mutableStateOf("Scan QR Code to Pair")
     private var isConnected = mutableStateOf(false)
     private var isStreaming = mutableStateOf(false)
     private var blackoutMode = mutableStateOf(false)
     private var showQualitySheet = mutableStateOf(false)
-    private var detectedHostIp = mutableStateOf("")
+    private var pairedHostIp = mutableStateOf("")
+    private var pairedCtrlPort: Int = 8443
+    private var pairedMediaPort: Int = 8444
     private var pairingToken: String = ""
+    @Volatile private var isTransitioning = false
 
     private var activeConfigState = mutableStateOf(CameraControlConfig())
     private var availableLenses = mutableStateOf<List<LensInfo>>(emptyList())
@@ -91,7 +94,7 @@ class MainActivity : ComponentActivity() {
     private val qrLauncher = registerForActivityResult(ScanContract()) { result ->
         val raw = result.contents
         if (raw.isNullOrBlank()) {
-            statusState.value = if (detectedHostIp.value.isNotEmpty()) "PC: ${detectedHostIp.value}" else "Auto-Discovering PC..."
+            statusState.value = if (pairedHostIp.value.isNotEmpty()) "Paired (${pairedHostIp.value})" else "Scan QR Code to Pair"
         } else {
             handleScannedQr(raw)
         }
@@ -120,7 +123,7 @@ class MainActivity : ComponentActivity() {
             onKeyframeRequested = { encoderEngine.requestKeyFrame() },
             onHostResolved = { resolvedIp ->
                 runOnUiThread {
-                    detectedHostIp.value = resolvedIp
+                    if (pairedHostIp.value.isNotEmpty()) pairedHostIp.value = resolvedIp
                 }
             },
             onStateChanged = { ok, txt ->
@@ -150,23 +153,7 @@ class MainActivity : ComponentActivity() {
             }
         )
 
-        // Automatically fetch Windows PC IP over Wi-Fi on launch
-        autoDiscoverPcOnLaunch()
         setContent { KranthiAndroidUI() }
-    }
-
-    private fun autoDiscoverPcOnLaunch() {
-        Thread({
-            val ip = transport.discoverStudioHostAuto()
-            runOnUiThread {
-                if (!ip.isNullOrBlank()) {
-                    detectedHostIp.value = ip
-                    statusState.value = "PC Ready ($ip)"
-                } else {
-                    statusState.value = "Waiting for Windows PC..."
-                }
-            }
-        }, "KranthiAutoDiscovery").start()
     }
 
     private fun refreshHardwareCapabilities(lensId: String) {
@@ -214,9 +201,13 @@ class MainActivity : ComponentActivity() {
         var parsedIp = ""
         var parsedToken = ""
 
+        var parsedCtrl = 8443
+        var parsedMedia = 8444
         try {
             val json = JSONObject(trimmed)
             parsedIp = json.optString("ip", "").trim()
+            parsedCtrl = json.optInt("c", json.optInt("ctrl_port", 8443))
+            parsedMedia = json.optInt("m", json.optInt("media_port", 8444))
             parsedToken = json.optString("token", "").trim()
         } catch (_: Exception) {
             if (Regex("^\\d{1,3}(\\.\\d{1,3}){3}$").matches(trimmed)) {
@@ -225,14 +216,16 @@ class MainActivity : ComponentActivity() {
         }
 
         if (parsedIp.isNotEmpty()) {
-            detectedHostIp.value = parsedIp
+            pairedHostIp.value = parsedIp
+            pairedCtrlPort = parsedCtrl
+            pairedMediaPort = parsedMedia
             pairingToken = parsedToken
             statusState.value = "Paired ($parsedIp)"
             window.decorView.postDelayed({
-                startStreaming(parsedIp, parsedToken)
-            }, 250)
+                startStreaming(parsedIp, parsedToken, parsedCtrl, parsedMedia)
+            }, 200)
         } else {
-            statusState.value = "Invalid Kranthi Cam QR code"
+            statusState.value = "Invalid QR code — scan PC QR"
         }
     }
 
@@ -319,7 +312,7 @@ class MainActivity : ComponentActivity() {
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = if (isConnected.value) "Connected (${detectedHostIp.value})" else statusState.value,
+                                text = if (isConnected.value) "Connected (${pairedHostIp.value})" else statusState.value,
                                 color = if (isConnected.value) Color(0xFF86EFAC) else Color(0xFFE2E8F0),
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -453,7 +446,7 @@ class MainActivity : ComponentActivity() {
                             )
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                text = if (detectedHostIp.value.isNotEmpty()) detectedHostIp.value else "Scanning Wi-Fi...",
+                                text = if (pairedHostIp.value.isNotEmpty()) pairedHostIp.value else "Not Paired (Scan QR)",
                                 color = if (isConnected.value) accentGreen else Color.White,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 15.sp,
@@ -803,29 +796,64 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun startStreaming(targetHost: String = detectedHostIp.value, token: String = pairingToken) {
-        val cfg = activeConfigState.value
-        transport.syncLocalConfig(cfg)
-        ContextCompat.startForegroundService(this, Intent(this, StreamingForegroundService::class.java))
-        transport.connect(targetHost.trim(), token)
-        encoderEngine.start(cfg)
-        if (cfg.micEnabled) micStreamer.start(cfg.micId)
-        isStreaming.value = true
+    private fun startStreaming(
+        targetHost: String = pairedHostIp.value,
+        token: String = pairingToken,
+        ctrlPort: Int = pairedCtrlPort,
+        mediaPort: Int = pairedMediaPort
+    ) {
+        if (isTransitioning) return
+        val host = targetHost.trim()
+        if (host.isEmpty()) {
+            statusState.value = "Scan QR Code first to pair"
+            launchQrScanner()
+            return
+        }
+        isTransitioning = true
+        try {
+            val cfg = activeConfigState.value
+            transport.syncLocalConfig(cfg)
+            ContextCompat.startForegroundService(this, Intent(this, StreamingForegroundService::class.java))
+            transport.connect(host, token, ctrlPort, mediaPort)
+            encoderEngine.start(cfg)
+            if (cfg.micEnabled) micStreamer.start(cfg.micId)
+            isStreaming.value = true
+            statusState.value = "Streaming to $host"
+        } finally {
+            isTransitioning = false
+        }
     }
 
     private fun stopStreaming() {
-        micStreamer.stop()
-        encoderEngine.stop()
-        transport.disconnect()
-        stopService(Intent(this, StreamingForegroundService::class.java))
-        isStreaming.value = false
+        if (isTransitioning) return
+        isTransitioning = true
+        try {
+            isStreaming.value = false
+            isConnected.value = false
+            micStreamer.stop()
+            encoderEngine.stop()
+            transport.disconnect()
+            stopService(Intent(this, StreamingForegroundService::class.java))
+            statusState.value = if (pairedHostIp.value.isNotEmpty()) "Stopped (${pairedHostIp.value})" else "Scan QR Code to Pair"
+        } finally {
+            isTransitioning = false
+        }
     }
 
     private fun toggleStreaming() {
+        if (isTransitioning) return
         if (!isStreaming.value) {
-            startStreaming(detectedHostIp.value)
+            startStreaming(pairedHostIp.value, pairingToken, pairedCtrlPort, pairedMediaPort)
         } else {
             stopStreaming()
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Allow multitasking: when streaming is active, keep camera encoder, mic & Wi-Fi transport running
+        if (isStreaming.value) {
+            ContextCompat.startForegroundService(this, Intent(this, StreamingForegroundService::class.java))
         }
     }
 

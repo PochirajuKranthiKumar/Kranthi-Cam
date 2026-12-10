@@ -48,6 +48,7 @@ class StreamTransportClient(
     private val headerBuf = ByteBuffer.allocate(ProtocolConstants.HEADER_SIZE)
     @Volatile private var lastConfig = CameraControlConfig()
     private var wifiLock: WifiManager.WifiLock? = null
+    @Volatile private var loopThread: Thread? = null
 
     fun syncLocalConfig(config: CameraControlConfig) {
         val lensChanged = config.lensId != lastConfig.lensId
@@ -81,7 +82,6 @@ class StreamTransportClient(
         wifiLock = null
     }
 
-    /** Binds sockets to the active Wi-Fi network without restricting normal internet traffic. */
     private fun findWifiNetwork(): Network? {
         return try {
             val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -94,7 +94,6 @@ class StreamTransportClient(
         }
     }
 
-    /** Automatically discovers Kranthi Cam Studio on the local Wi-Fi/LAN via mDNS or fast subnet probe. */
     fun discoverStudioHostAuto(timeoutMs: Long = 3500L): String? {
         val found = AtomicReference<String?>(null)
         val latch = CountDownLatch(1)
@@ -136,7 +135,6 @@ class StreamTransportClient(
 
         found.get()?.let { return it }
 
-        // Fast parallel LAN /24 scan on control port 8443 if mDNS was blocked by router
         val localIp = getLocalWifiIpv4() ?: return null
         val prefix = localIp.substringBeforeLast(".")
         val pool = Executors.newFixedThreadPool(32)
@@ -175,43 +173,36 @@ class StreamTransportClient(
         }
     }
 
-    fun connect(initialHost: String = "", token: String = "") {
-        disconnect()
+    fun connect(pairedHost: String, token: String = "", ctrlPort: Int = ProtocolConstants.PORT_CONTROL, mediaPort: Int = ProtocolConstants.PORT_MEDIA) {
+        stopConnectionLoop()
+        val targetHost = pairedHost.trim()
+        if (targetHost.isEmpty()) {
+            onStateChanged(false, "Scan QR Code to Pair")
+            return
+        }
+
         running.set(true)
         seqNum.set(0)
         acquireMaxWifiLock()
 
-        Thread({
-            var targetHost = initialHost.trim()
+        val worker = Thread({
             while (running.get()) {
                 try {
-                    if (targetHost.isEmpty()) {
-                        onStateChanged(false, "Searching Wi-Fi for PC...")
-                        val discovered = discoverStudioHostAuto()
-                        if (discovered.isNullOrBlank()) {
-                            onStateChanged(false, "PC not found on Wi-Fi — retrying...")
-                            try { Thread.sleep(1500) } catch (_: InterruptedException) { break }
-                            continue
-                        }
-                        targetHost = discovered
-                        onHostResolved(targetHost)
-                    }
-
                     onStateChanged(false, "Connecting to $targetHost...")
                     val wifiNet = findWifiNetwork()
 
                     val cs = Socket().apply {
                         wifiNet?.bindSocket(this)
                         tcpNoDelay = true
-                        trafficClass = 0x10 // IPTOS_LOWDELAY
-                        connect(InetSocketAddress(targetHost, ProtocolConstants.PORT_CONTROL), 4000)
+                        trafficClass = 0x10
+                        connect(InetSocketAddress(targetHost, ctrlPort), 4000)
                     }
                     val ms = Socket().apply {
                         wifiNet?.bindSocket(this)
                         tcpNoDelay = true
-                        sendBufferSize = 1024 * 1024 // 1 MB send buffer for unrestricted Wi-Fi throughput
-                        trafficClass = 0x10 // IPTOS_LOWDELAY
-                        connect(InetSocketAddress(targetHost, ProtocolConstants.PORT_MEDIA), 4000)
+                        sendBufferSize = 1024 * 1024
+                        trafficClass = 0x10
+                        connect(InetSocketAddress(targetHost, mediaPort), 4000)
                     }
 
                     ctrlSocket = cs
@@ -225,24 +216,29 @@ class StreamTransportClient(
                     val telThread = Thread { telemetryLoop() }.apply { start() }
                     readControlLoop(DataInputStream(cs.getInputStream()))
                     telThread.interrupt()
-                } catch (e: Exception) {
-                    onStateChanged(false, "Reconnecting Wi-Fi...")
+                } catch (_: Exception) {
+                    if (!running.get()) break
+                    onStateChanged(false, "Reconnecting to $targetHost...")
                     closeSockets()
-                    // Re-discover IP automatically if PC IP changed on router
-                    targetHost = ""
-                    try { Thread.sleep(1200) } catch (_: InterruptedException) { break }
+                    try { Thread.sleep(1000) } catch (_: InterruptedException) { break }
                 }
             }
-        }, "KranthiTransportLoop").start()
+            closeSockets()
+            releaseMaxWifiLock()
+            onStateChanged(false, "Ready")
+        }, "KranthiTransportLoop")
+        loopThread = worker
+        worker.start()
     }
 
-    fun sendPcmAudio(pcmBytes: ByteArray, ptsUs: Long) {
+    fun sendMediaNal(payload: ByteArray, flags: Int, ptsUs: Long) {
+        if (!running.get()) return
         val out = mediaOut ?: return
         synchronized(mediaLock) {
             try {
-                val hdr = FrameHeaderEncoder.pack(headerBuf, ProtocolConstants.STREAM_PCM16, 0, ptsUs, pcmBytes.size, seqNum.getAndIncrement())
+                val hdr = FrameHeaderEncoder.pack(headerBuf, ProtocolConstants.STREAM_H264, flags, ptsUs, payload.size, seqNum.getAndIncrement())
                 out.write(hdr)
-                out.write(pcmBytes)
+                out.write(payload)
                 out.flush()
             } catch (_: Exception) {
                 closeSockets()
@@ -250,13 +246,14 @@ class StreamTransportClient(
         }
     }
 
-    fun sendMediaNal(payload: ByteArray, flags: Int, ptsUs: Long) {
+    fun sendPcmAudio(pcmBytes: ByteArray, ptsUs: Long) {
+        if (!running.get()) return
         val out = mediaOut ?: return
         synchronized(mediaLock) {
             try {
-                val hdr = FrameHeaderEncoder.pack(headerBuf, ProtocolConstants.STREAM_H264, flags, ptsUs, payload.size, seqNum.getAndIncrement())
+                val hdr = FrameHeaderEncoder.pack(headerBuf, ProtocolConstants.STREAM_PCM16, 0, ptsUs, pcmBytes.size, seqNum.getAndIncrement())
                 out.write(hdr)
-                out.write(payload)
+                out.write(pcmBytes)
                 out.flush()
             } catch (_: Exception) {
                 closeSockets()
@@ -376,10 +373,16 @@ class StreamTransportClient(
         mediaOut = null
     }
 
-    fun disconnect() {
+    private fun stopConnectionLoop() {
         running.set(false)
         closeSockets()
         releaseMaxWifiLock()
+        loopThread?.interrupt()
+        loopThread = null
+    }
+
+    fun disconnect() {
+        stopConnectionLoop()
         onStateChanged(false, "Disconnected")
     }
 }
