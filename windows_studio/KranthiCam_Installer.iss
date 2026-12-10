@@ -1,6 +1,6 @@
 [Setup]
 AppName=Kranthi Cam
-AppVersion=3.6.0
+AppVersion=3.7.0
 AppPublisher=Kranthi Cam Studio
 DefaultDirName={autopf}\Kranthi Cam
 DefaultGroupName=Kranthi Cam
@@ -117,20 +117,14 @@ begin
 
   WizardForm.WelcomeLabel1.Font.Color := clWhite;
   WizardForm.WelcomeLabel1.Font.Size := 22;
-  WizardForm.WelcomeLabel1.Transparent := True;
   WizardForm.WelcomeLabel2.Font.Color := $F8EBD8;
-  WizardForm.WelcomeLabel2.Transparent := True;
 
   WizardForm.FinishedHeadingLabel.Font.Color := clWhite;
   WizardForm.FinishedHeadingLabel.Font.Size := 22;
-  WizardForm.FinishedHeadingLabel.Transparent := True;
   WizardForm.FinishedLabel.Font.Color := $F8EBD8;
-  WizardForm.FinishedLabel.Transparent := True;
 
   WizardForm.PageNameLabel.Font.Color := clWhite;
-  WizardForm.PageNameLabel.Transparent := True;
   WizardForm.PageDescriptionLabel.Font.Color := $F8EBD8;
-  WizardForm.PageDescriptionLabel.Transparent := True;
 end;
 
 procedure InitializeWizard();
