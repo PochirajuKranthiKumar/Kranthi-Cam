@@ -1,57 +1,131 @@
-; Kranthi Cam v3.3 Windows Installer (Inno Setup 6)
-; Features custom Kranthi-Cam Wizard Banner, App Icon, and Native Windows 11 Media Foundation Driver
-
 [Setup]
-AppId={{9A7B21E0-3D4C-4B21-88F0-KRANTHICAM01}
 AppName=Kranthi Cam
-AppVersion=3.3.0
+AppVersion=3.4.0
 AppPublisher=Kranthi Cam Studio
 DefaultDirName={autopf}\Kranthi Cam
 DefaultGroupName=Kranthi Cam
 OutputDir=Output
 OutputBaseFilename=KranthiCam_Setup
-Compression=lzma2
+Compression=lzma
 SolidCompression=yes
-WizardStyle=modern
-WizardImageFile=assets\wizard_banner.bmp
-WizardSmallImageFile=assets\wizard_small.bmp
-WizardImageStretch=yes
-SetupIconFile=assets\kranthi_cam.ico
-UninstallDisplayIcon={app}\KranthiCam.exe
-PrivilegesRequired=admin
-ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-
-[Languages]
-Name: "english"; MessagesFile: "compiler:Default.isl"
-
-[Tasks]
-Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
-
-[Dirs]
-Name: "{commonappdata}\KranthiCam"; Permissions: everyone-modify
+PrivilegesRequired=admin
+SetupIconFile=assets\kranthi_cam.ico
+WizardImageFile=assets\wizard_bg.bmp
+WizardSmallImageFile=assets\wizard_small.bmp
+WizardStyle=modern
 
 [Files]
 Source: "dist\KranthiCam\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "driver\KranthiCamSource.dll"; DestDir: "{app}\driver"; Flags: ignoreversion restartreplace
-Source: "driver\KranthiCamVCamHost.dll"; DestDir: "{app}\driver"; Flags: ignoreversion restartreplace
+Source: "driver\KranthiCamSource.dll"; DestDir: "{app}\driver"; Flags: ignoreversion
+Source: "driver\KranthiCamVCamHost.dll"; DestDir: "{app}\driver"; Flags: ignoreversion
 Source: "driver\UnityCaptureFilter64.dll"; DestDir: "{app}\driver"; Flags: ignoreversion
 Source: "driver\UnityCaptureFilter32.dll"; DestDir: "{app}\driver"; Flags: ignoreversion
 Source: "driver\register_kranthi_cam_driver.bat"; DestDir: "{app}\driver"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\Kranthi Cam"; Filename: "{app}\KranthiCam.exe"; IconFilename: "{app}\KranthiCam.exe"
-Name: "{autodesktop}\Kranthi Cam"; Filename: "{app}\KranthiCam.exe"; IconFilename: "{app}\KranthiCam.exe"; Tasks: desktopicon
+Name: "{group}\Kranthi Cam"; Filename: "{app}\KranthiCam.exe"
+Name: "{group}\Uninstall Kranthi Cam"; Filename: "{uninstallexe}"
+Name: "{autodesktop}\Kranthi Cam"; Filename: "{app}\KranthiCam.exe"; Tasks: desktopicon
+
+[Tasks]
+Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Additional shortcuts:"; Flags: unchecked
 
 [Run]
-Filename: "{sys}\regsvr32.exe"; Parameters: "/u /s ""{app}\driver\UnityCaptureFilter64.dll"""; MinVersion: 10.0.22000; Flags: runhidden waituntilterminated
-Filename: "{syswow64}\regsvr32.exe"; Parameters: "/u /s ""{app}\driver\UnityCaptureFilter32.dll"""; MinVersion: 10.0.22000; Flags: runhidden waituntilterminated
-Filename: "{sys}\regsvr32.exe"; Parameters: "/s ""{app}\driver\KranthiCamSource.dll"""; MinVersion: 10.0.22000; StatusMsg: "Registering Kranthi Cam Native Windows 11 Camera Driver..."; Flags: runhidden waituntilterminated
-Filename: "{sys}\regsvr32.exe"; Parameters: "/s ""/i:UnityCaptureName=Kranthi Cam"" ""{app}\driver\UnityCaptureFilter64.dll"""; OnlyBelowVersion: 10.0.22000; StatusMsg: "Registering Kranthi Cam Windows 10 Video Device..."; Flags: runhidden waituntilterminated
-Filename: "{syswow64}\regsvr32.exe"; Parameters: "/s ""/i:UnityCaptureName=Kranthi Cam"" ""{app}\driver\UnityCaptureFilter32.dll"""; OnlyBelowVersion: 10.0.22000; StatusMsg: "Registering Kranthi Cam Windows 10 Video Device..."; Flags: runhidden waituntilterminated
-Filename: "{app}\KranthiCam.exe"; Description: "{cm:LaunchProgram,Kranthi Cam}"; Flags: nowait postinstall skipifsilent runasoriginaluser
+Filename: "regsvr32.exe"; Parameters: "/s ""{app}\driver\KranthiCamSource.dll"""; Flags: runhidden waituntilterminated
+Filename: "regsvr32.exe"; Parameters: "/s ""{app}\driver\UnityCaptureFilter64.dll"""; Flags: runhidden waituntilterminated; Check: IsWin64
+Filename: "regsvr32.exe"; Parameters: "/s ""{app}\driver\UnityCaptureFilter32.dll"""; Flags: runhidden waituntilterminated
+Filename: "{app}\KranthiCam.exe"; Description: "Launch Kranthi Cam"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
-Filename: "{sys}\regsvr32.exe"; Parameters: "/u /s ""{app}\driver\KranthiCamSource.dll"""; RunOnceId: "UnregKranthiMF"; Flags: runhidden waituntilterminated
-Filename: "{sys}\regsvr32.exe"; Parameters: "/u /s ""{app}\driver\UnityCaptureFilter64.dll"""; RunOnceId: "UnregKranthiDS64"; Flags: runhidden waituntilterminated
-Filename: "{syswow64}\regsvr32.exe"; Parameters: "/u /s ""{app}\driver\UnityCaptureFilter32.dll"""; RunOnceId: "UnregKranthiDS32"; Flags: runhidden waituntilterminated
+Filename: "regsvr32.exe"; Parameters: "/u /s ""{app}\driver\KranthiCamSource.dll"""; Flags: runhidden waituntilterminated
+Filename: "regsvr32.exe"; Parameters: "/u /s ""{app}\driver\UnityCaptureFilter64.dll"""; Flags: runhidden waituntilterminated; Check: IsWin64
+Filename: "regsvr32.exe"; Parameters: "/u /s ""{app}\driver\UnityCaptureFilter32.dll"""; Flags: runhidden waituntilterminated
+
+[Code]
+var
+  WizBgImage: TBitmapImage;
+
+procedure FitWizardToScreen();
+var
+  WorkArea: TRect;
+  W, H: Integer;
+begin
+  if SystemParametersInfo(SPI_GETWORKAREA, 0, @WorkArea, 0) then
+  begin
+    W := WorkArea.Right - WorkArea.Left;
+    H := WorkArea.Bottom - WorkArea.Top;
+    if (W >= 800) and (H >= 600) then
+    begin
+      WizardForm.AutoScroll := False;
+      WizardForm.Position := poScreenCenter;
+      WizardForm.SetBounds(WorkArea.Left, WorkArea.Top, W, H);
+    end;
+  end;
+end;
+
+procedure ApplyFullWizardBackground();
+var
+  BgPath: String;
+  I: Integer;
+begin
+  ExtractTemporaryFile('wizard_bg.bmp');
+  BgPath := ExpandConstant('{tmp}\wizard_bg.bmp');
+
+  if WizBgImage = nil then
+  begin
+    WizBgImage := TBitmapImage.Create(WizardForm);
+    WizBgImage.Parent := WizardForm;
+    WizBgImage.Align := alClient;
+    WizBgImage.Stretch := True;
+    WizBgImage.SendToBack();
+  end;
+  WizBgImage.Bitmap.LoadFromFile(BgPath);
+  WizBgImage.SendToBack();
+
+  WizardForm.Color := $24110A;
+  WizardForm.Font.Name := 'Segoe UI';
+  WizardForm.Font.Color := clWhite;
+
+  WizardForm.OuterNotebook.Color := $24110A;
+  WizardForm.OuterNotebook.ParentBackground := False;
+  WizardForm.InnerNotebook.Color := $24110A;
+  WizardForm.InnerNotebook.ParentBackground := False;
+
+  for I := 0 to WizardForm.OuterNotebook.PageCount - 1 do
+  begin
+    WizardForm.OuterNotebook.Pages[I].Color := $24110A;
+    WizardForm.OuterNotebook.Pages[I].ParentBackground := False;
+  end;
+  for I := 0 to WizardForm.InnerNotebook.PageCount - 1 do
+  begin
+    WizardForm.InnerNotebook.Pages[I].Color := $24110A;
+    WizardForm.InnerNotebook.Pages[I].ParentBackground := False;
+  end;
+
+  WizardForm.WelcomePage.Color := $24110A;
+  WizardForm.WelcomePage.ParentBackground := False;
+  WizardForm.FinishedPage.Color := $24110A;
+  WizardForm.FinishedPage.ParentBackground := False;
+
+  WizardForm.WelcomeLabel1.Font.Color := clWhite;
+  WizardForm.WelcomeLabel1.Font.Size := 22;
+  WizardForm.WelcomeLabel2.Font.Color := $F8EBD8;
+  WizardForm.FinishedHeadingLabel.Font.Color := clWhite;
+  WizardForm.FinishedHeadingLabel.Font.Size := 22;
+  WizardForm.FinishedLabel.Font.Color := $F8EBD8;
+  WizardForm.PageNameLabel.Font.Color := clWhite;
+  WizardForm.PageDescriptionLabel.Font.Color := $F8EBD8;
+end;
+
+procedure InitializeWizard();
+begin
+  FitWizardToScreen();
+  ApplyFullWizardBackground();
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  FitWizardToScreen();
+  ApplyFullWizardBackground();
+end;
