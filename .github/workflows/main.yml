@@ -1,0 +1,117 @@
+name: Build Kranthi Cam v3.2 (.exe + Win11 Native MF Driver + .apk)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build-windows-exe:
+    name: Build Windows Installer (.exe + Native Win11 Camera Driver)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compile Native Windows 11 Media Foundation Virtual Camera DLLs (C++20)
+        working-directory: windows_driver_mf
+        shell: pwsh
+        run: |
+          cmake -B build -A x64
+          cmake --build build --config Release
+          New-Item -ItemType Directory -Force -Path "../windows_studio/driver" | Out-Null
+          Copy-Item "build/Release/KranthiCamSource.dll" "../windows_studio/driver/KranthiCamSource.dll" -Force
+          Copy-Item "build/Release/KranthiCamVCamHost.dll" "../windows_studio/driver/KranthiCamVCamHost.dll" -Force
+          Get-ChildItem "../windows_studio/driver" | Format-Table Name, Length
+
+      - name: Download MIT DirectShow Fallback DLLs (Windows 10 Compatibility)
+        working-directory: windows_studio
+        shell: pwsh
+        run: |
+          $base = "https://raw.githubusercontent.com/schellingb/UnityCapture/master/Install"
+          Invoke-WebRequest -Uri "$base/UnityCaptureFilter64.dll" -OutFile "driver/UnityCaptureFilter64.dll"
+          Invoke-WebRequest -Uri "$base/UnityCaptureFilter32.dll" -OutFile "driver/UnityCaptureFilter32.dll"
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Python dependencies & PyInstaller
+        working-directory: windows_studio
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Pre-build Smoke Test (OpenCV, PyAV, NV12 Shared Memory Pipeline)
+        working-directory: windows_studio
+        shell: pwsh
+        run: |
+          @'
+          import cv2, av, PyQt6, numpy as np, qrcode, zeroconf, pyvirtualcam
+          from kranthi_cam.h264_decoder import H264StreamDecoder
+          from kranthi_cam.video_pipeline import VideoPipeline, StudioConfig
+          from kranthi_cam.virtual_camera import bgr_to_nv12
+
+          H264StreamDecoder()
+          p = VideoPipeline()
+          f = p.process(None, StudioConfig())
+          nv12 = bgr_to_nv12(f)
+          assert len(nv12) == 1280 * 720 * 3 // 2
+          print("Smoke test PASSED! OpenCV:", cv2.__version__, "PyAV:", av.__version__)
+          '@ | python -
+
+      - name: Compile KranthiCam.exe bundle
+        working-directory: windows_studio
+        run: |
+          pyinstaller --noconfirm --windowed --name "KranthiCam" `
+            --icon "assets/kranthi_cam.ico" `
+            --add-data "assets;assets" `
+            --collect-data cv2 `
+            --hidden-import "PIL._tkinter_finder" `
+            --add-data "presets;presets" `
+            --add-data "luts;luts" `
+            main.py
+
+      - name: Compile Ready-to-Install KranthiCam_Setup.exe (Inno Setup)
+        working-directory: windows_studio
+        shell: cmd
+        run: |
+          if not exist "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" choco install innosetup -y --no-progress
+          "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" KranthiCam_Installer.iss
+
+      - name: Upload Windows Installer Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: KranthiCam-Windows-Installer
+          path: windows_studio/Output/KranthiCam_Setup.exe
+
+  build-android-apk:
+    name: Build Android App (.apk)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Build Debug APK
+        working-directory: android_app
+        run: |
+          gradle assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/Kranthi-Cam.apk
+
+      - name: Upload Android APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: KranthiCam-Android-APK
+          path: android_app/app/build/outputs/apk/debug/Kranthi-Cam.apk
