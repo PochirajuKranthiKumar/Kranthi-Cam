@@ -269,7 +269,7 @@ QStatusBar {
 class KranthiCamStudioWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Kranthi Cam Studio v4.0 — Native Windows 11 Camera")
+        self.setWindowTitle("Kranthi Cam Studio v4.1 — Native Windows 11 Camera")
         self.resize(1380, 840)
         self.setStyleSheet(STUDIO_QSS)
 
@@ -410,6 +410,10 @@ class KranthiCamStudioWindow(QMainWindow):
         grid_btn.toggled.connect(lambda v: setattr(self.cfg, "show_grid", v))
         dock_l.addWidget(grid_btn)
 
+        self.rot_dock_btn = QPushButton("Rotate: 0°")
+        self.rot_dock_btn.clicked.connect(self._cycle_rotation)
+        dock_l.addWidget(self.rot_dock_btn)
+
         dock_l.addStretch(1)
 
         fs_btn = QPushButton("Full Screen")
@@ -439,7 +443,7 @@ class KranthiCamStudioWindow(QMainWindow):
         workspace.addWidget(scroll)
         outer.addLayout(workspace, stretch=1)
 
-        self.statusBar().showMessage("Kranthi Cam Studio v4.0 • Ready")
+        self.statusBar().showMessage("Kranthi Cam Studio v4.1 • Ready")
 
     def _make_card(self, title: str, collapsible: bool = False, expanded: bool = True) -> Tuple[QFrame, QVBoxLayout]:
         card = QFrame()
@@ -547,10 +551,10 @@ class KranthiCamStudioWindow(QMainWindow):
         row2 = QHBoxLayout()
         torch_btn = QPushButton("Flash / Torch")
         torch_btn.clicked.connect(self._toggle_torch)
-        blk_btn = QPushButton("OLED Blackout")
-        blk_btn.clicked.connect(self._toggle_blackout)
+        rot_btn = QPushButton("Rotate Camera (90°)")
+        rot_btn.clicked.connect(self._cycle_rotation)
         row2.addWidget(torch_btn)
-        row2.addWidget(blk_btn)
+        row2.addWidget(rot_btn)
         l.addLayout(row2)
 
         self._slider(l, "Digital Zoom (%)", 100, 300, 100, lambda v: setattr(self.cfg, "zoom", v / 100.0))
@@ -701,6 +705,14 @@ class KranthiCamStudioWindow(QMainWindow):
             self._send_cam_cfg({"width": w, "height": h})
             self.statusBar().showMessage(f"Requested smartphone video quality: {w}×{h}", 3000)
 
+    def _cycle_rotation(self) -> None:
+        next_rot = (int(self.cfg.rotation) + 90) % 360
+        self.cfg.rotation = next_rot
+        if hasattr(self, "rot_dock_btn"):
+            self.rot_dock_btn.setText(f"Rotate: {next_rot}°")
+        self._send_cam_cfg({"rotation_deg": next_rot})
+        self.statusBar().showMessage(f"Camera rotation set to {next_rot}°", 2500)
+
     def _toggle_torch(self) -> None:
         self._torch_on = not self._torch_on
         self._send_cam_cfg({"torch": self._torch_on})
@@ -821,7 +833,7 @@ class KranthiCamStudioWindow(QMainWindow):
                 self.phone_mic_combo.blockSignals(False)
             self.stat_val.setText(f"{t.width}×{t.height} @ {t.fps:.1f} FPS")
             self.statusBar().showMessage(
-                f"Kranthi Cam Studio v4.0 • {t.device_name} (Wi-Fi / LAN) • {t.width}×{t.height} @ {t.fps:.1f}fps • Output {self.cfg.out_width}×{self.cfg.out_height}"
+                f"Kranthi Cam Studio v4.1 • {t.device_name} (Wi-Fi / LAN) • {t.width}×{t.height} @ {t.fps:.1f}fps • Output {self.cfg.out_width}×{self.cfg.out_height}"
             )
             sig = [(int(r.get("width", 0)), int(r.get("height", 0))) for r in t.supported_resolutions]
             if sig and sig != self._last_res_signature:

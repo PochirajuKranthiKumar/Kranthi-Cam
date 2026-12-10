@@ -41,6 +41,11 @@ class Camera2EncoderEngine(
 
     fun setPreviewSurface(surface: Surface?) {
         previewSurface = surface
+        if (running && cameraDevice != null && encoderSurface != null) {
+            try {
+                createCapturePipeline(cameraDevice!!)
+            } catch (_: Exception) {}
+        }
     }
 
     /**
@@ -69,6 +74,9 @@ class Camera2EncoderEngine(
 
         try {
             val chars = cameraManager.getCameraCharacteristics(config.lensId)
+        val rot = ((config.rotationDeg % 360) + 360) % 360
+        val outW = if (rot == 90 || rot == 270) config.height else config.width
+        val outH = if (rot == 90 || rot == 270) config.width else config.height
             maxFocusDiopters = chars.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 10.0f
             availableFpsRanges = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES) ?: emptyArray()
             configureEncoder(config)
@@ -92,6 +100,9 @@ class Camera2EncoderEngine(
 
     private fun buildMediaFormat(cfg: CameraControlConfig, forceBaseline: Boolean): MediaFormat {
         val effectiveKbps = resolveEffectiveBitrateKbps(cfg)
+        val rot = ((cfg.rotationDeg % 360) + 360) % 360
+        val outW = if (rot == 90 || rot == 270) cfg.height else cfg.width
+        val outH = if (rot == 90 || rot == 270) cfg.width else cfg.height
         return MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, cfg.width, cfg.height).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
             setInteger(MediaFormat.KEY_BIT_RATE, effectiveKbps * 1000)
@@ -147,6 +158,7 @@ class Camera2EncoderEngine(
 
     fun updateLiveControls(newConfig: CameraControlConfig) {
         val needsRestart = (newConfig.lensId != currentConfig.lensId) ||
+            (newConfig.rotationDeg != currentConfig.rotationDeg) ||
             (newConfig.width != currentConfig.width) ||
             (newConfig.height != currentConfig.height) ||
             (newConfig.fps != currentConfig.fps)
@@ -223,6 +235,8 @@ class Camera2EncoderEngine(
             }
 
             set(CaptureRequest.FLASH_MODE, if (currentConfig.torch) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF)
+            val jpegRot = ((currentConfig.rotationDeg % 360) + 360) % 360
+            try { set(CaptureRequest.JPEG_ORIENTATION, jpegRot) } catch (_: Exception) {}
         }
         try {
             session.setRepeatingRequest(req.build(), null, bgHandler)

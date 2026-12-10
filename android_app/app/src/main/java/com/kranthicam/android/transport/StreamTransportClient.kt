@@ -318,6 +318,7 @@ class StreamTransportClient(
                         focusDistance = json.optDouble("focus_distance", lastConfig.focusDistance.toDouble()).toFloat(),
                         wbMode = json.optString("wb_mode", lastConfig.wbMode),
                         wbKelvin = json.optInt("wb_kelvin", lastConfig.wbKelvin),
+                        rotationDeg = json.optInt("rotation_deg", lastConfig.rotationDeg),
                         torch = json.optBoolean("torch", lastConfig.torch),
                         blackout = json.optBoolean("blackout", lastConfig.blackout)
                     )

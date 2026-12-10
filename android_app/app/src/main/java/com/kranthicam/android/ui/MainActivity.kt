@@ -478,22 +478,56 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier.padding(10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Button(
-                            onClick = { toggleStreaming() },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isStreaming.value) accentRed else accentBlue
-                            ),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(44.dp)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(
-                                text = if (isStreaming.value) "■  STOP STREAM" else "▶  START STREAM",
-                                color = Color.White,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 14.sp
-                            )
+                            Button(
+                                onClick = { toggleStreaming() },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isStreaming.value) accentRed else accentBlue
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .weight(1.4f)
+                                    .height(44.dp)
+                            ) {
+                                Text(
+                                    text = if (isStreaming.value) "■  STOP STREAM" else "▶  START STREAM",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 13.sp,
+                                    maxLines = 1
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    if (!isStreaming.value && pairedHostIp.value.isNotEmpty()) {
+                                        startStreaming(pairedHostIp.value, pairingToken, pairedCtrlPort, pairedMediaPort)
+                                    }
+                                    ContextCompat.startForegroundService(
+                                        this@MainActivity,
+                                        Intent(this@MainActivity, StreamingForegroundService::class.java)
+                                    )
+                                    moveTaskToBack(true)
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, borderSubtle),
+                                colors = ButtonDefaults.outlinedButtonColors(containerColor = bgTile),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                            ) {
+                                Text(
+                                    text = "Run Background",
+                                    color = Color(0xFFE2E8F0),
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.sp,
+                                    maxLines = 1
+                                )
+                            }
                         }
 
                         val activeMicLabel = availableMics.value.firstOrNull { it.id == cfg.micId }?.name
@@ -851,7 +885,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        // Allow multitasking: when streaming is active, keep camera encoder, mic & Wi-Fi transport running
+        if (isStreaming.value) {
+            ContextCompat.startForegroundService(this, Intent(this, StreamingForegroundService::class.java))
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
         if (isStreaming.value) {
             ContextCompat.startForegroundService(this, Intent(this, StreamingForegroundService::class.java))
         }

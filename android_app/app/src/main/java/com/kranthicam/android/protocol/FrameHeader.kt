@@ -66,6 +66,7 @@ data class CameraControlConfig(
     val focusDistance: Float = 0.0f,
     val wbMode: String = "auto",
     val wbKelvin: Int = 5500,
+    val rotationDeg: Int = 0,
     val torch: Boolean = false,
     val blackout: Boolean = false
 )
