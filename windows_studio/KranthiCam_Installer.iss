@@ -1,6 +1,6 @@
 [Setup]
 AppName=Kranthi Cam
-AppVersion=3.5.0
+AppVersion=3.6.0
 AppPublisher=Kranthi Cam Studio
 DefaultDirName={autopf}\Kranthi Cam
 DefaultGroupName=Kranthi Cam
@@ -52,7 +52,10 @@ type
   end;
 
 var
-  WizBgImage: TBitmapImage;
+  WizBgMain: TBitmapImage;
+  WizBgWelcome: TBitmapImage;
+  WizBgInner: TBitmapImage;
+  WizBgFinished: TBitmapImage;
 
 function SystemParametersInfoW(
   uiAction: UINT;
@@ -79,58 +82,55 @@ begin
   end;
 end;
 
+procedure AttachBg(var Img: TBitmapImage; ParentCtrl: TWinControl; const BgPath: String);
+begin
+  if Img = nil then
+  begin
+    Img := TBitmapImage.Create(WizardForm);
+    Img.Parent := ParentCtrl;
+    Img.Align := alClient;
+    Img.Stretch := True;
+  end;
+  Img.Bitmap.LoadFromFile(BgPath);
+  Img.SendToBack();
+end;
+
 procedure ApplyFullWizardBackground();
 var
   BgPath: String;
-  I: Integer;
 begin
   ExtractTemporaryFile('wizard_bg.bmp');
   BgPath := ExpandConstant('{tmp}\wizard_bg.bmp');
-
-  if WizBgImage = nil then
-  begin
-    WizBgImage := TBitmapImage.Create(WizardForm);
-    WizBgImage.Parent := WizardForm;
-    WizBgImage.Align := alClient;
-    WizBgImage.Stretch := True;
-    WizBgImage.SendToBack();
-  end;
-  WizBgImage.Bitmap.LoadFromFile(BgPath);
-  WizBgImage.SendToBack();
 
   WizardForm.Color := $24110A;
   WizardForm.Font.Name := 'Segoe UI';
   WizardForm.Font.Color := clWhite;
 
-  WizardForm.OuterNotebook.Color := $24110A;
-  WizardForm.OuterNotebook.ParentBackground := False;
-  WizardForm.InnerNotebook.Color := $24110A;
-  WizardForm.InnerNotebook.ParentBackground := False;
+  WizardForm.MainPanel.Color := $24110A;
+  WizardForm.WizardBitmapImage.Visible := False;
+  WizardForm.WizardBitmapImage2.Visible := False;
 
-  for I := 0 to WizardForm.OuterNotebook.PageCount - 1 do
-  begin
-    WizardForm.OuterNotebook.Pages[I].Color := $24110A;
-    WizardForm.OuterNotebook.Pages[I].ParentBackground := False;
-  end;
-  for I := 0 to WizardForm.InnerNotebook.PageCount - 1 do
-  begin
-    WizardForm.InnerNotebook.Pages[I].Color := $24110A;
-    WizardForm.InnerNotebook.Pages[I].ParentBackground := False;
-  end;
-
-  WizardForm.WelcomePage.Color := $24110A;
-  WizardForm.WelcomePage.ParentBackground := False;
-  WizardForm.FinishedPage.Color := $24110A;
-  WizardForm.FinishedPage.ParentBackground := False;
+  AttachBg(WizBgMain, WizardForm, BgPath);
+  AttachBg(WizBgWelcome, WizardForm.WelcomePage, BgPath);
+  AttachBg(WizBgInner, WizardForm.InnerPage, BgPath);
+  AttachBg(WizBgFinished, WizardForm.FinishedPage, BgPath);
 
   WizardForm.WelcomeLabel1.Font.Color := clWhite;
   WizardForm.WelcomeLabel1.Font.Size := 22;
+  WizardForm.WelcomeLabel1.Transparent := True;
   WizardForm.WelcomeLabel2.Font.Color := $F8EBD8;
+  WizardForm.WelcomeLabel2.Transparent := True;
+
   WizardForm.FinishedHeadingLabel.Font.Color := clWhite;
   WizardForm.FinishedHeadingLabel.Font.Size := 22;
+  WizardForm.FinishedHeadingLabel.Transparent := True;
   WizardForm.FinishedLabel.Font.Color := $F8EBD8;
+  WizardForm.FinishedLabel.Transparent := True;
+
   WizardForm.PageNameLabel.Font.Color := clWhite;
+  WizardForm.PageNameLabel.Transparent := True;
   WizardForm.PageDescriptionLabel.Font.Color := $F8EBD8;
+  WizardForm.PageDescriptionLabel.Transparent := True;
 end;
 
 procedure InitializeWizard();
