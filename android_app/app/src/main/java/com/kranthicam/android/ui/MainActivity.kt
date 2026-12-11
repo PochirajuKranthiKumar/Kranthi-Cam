@@ -550,14 +550,10 @@ class MainActivity : ComponentActivity() {
                                 }
                             )
                             ControlTile(
-                                title = "Rotate (${cfg.rotationDeg}°)",
-                                subtitle = "Turn Camera",
+                                title = "Exit App",
+                                subtitle = "Stop & Close",
                                 modifier = Modifier.weight(1f),
-                                onClick = {
-                                    val cur = activeConfigState.value
-                                    val nextRot = (cur.rotationDeg + 90) % 360
-                                    applyManualConfig(cur.copy(rotationDeg = nextRot))
-                                }
+                                onClick = { exitAppCleanly() }
                             )
                         }
 
@@ -871,6 +867,32 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun exitAppCleanly() {
+        try {
+            micStreamer.stop()
+        } catch (_: Exception) {}
+        try {
+            encoderEngine.stop()
+        } catch (_: Exception) {}
+        try {
+            val m = transport.javaClass.getDeclaredMethod("sendControlJson", org.json.JSONObject::class.java)
+            m.isAccessible = true
+            m.invoke(transport, org.json.JSONObject().apply {
+                put("type", "stream_state")
+                put("streaming", false)
+            })
+        } catch (_: Exception) {}
+        try {
+            transport.disconnect()
+        } catch (_: Exception) {}
+        try {
+            stopService(Intent(this, StreamingForegroundService::class.java))
+        } catch (_: Exception) {}
+        isStreaming.value = false
+        isConnected.value = false
+        finishAndRemoveTask()
+    }
+
     private fun stopStreaming() {
         if (isTransitioning) return
         isTransitioning = true
@@ -919,10 +941,11 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        if (!isStreaming.value) {
-            micStreamer.stop()
-            encoderEngine.stop()
-            transport.disconnect()
+        if (!isStreaming.value || isFinishing) {
+            try { micStreamer.stop() } catch (_: Exception) {}
+            try { encoderEngine.stop() } catch (_: Exception) {}
+            try { transport.disconnect() } catch (_: Exception) {}
+            try { stopService(Intent(this, StreamingForegroundService::class.java)) } catch (_: Exception) {}
         }
         super.onDestroy()
     }
