@@ -1,2 +1,2 @@
-"""Kranthi Cam Desktop Studio v4.7."""
-__version__ = "4.7.0"
+"""Kranthi Cam Desktop Studio v4.8."""
+__version__ = "4.8.0"
