@@ -255,4 +255,12 @@ class VideoPipeline:
         for f in (1 / 3, 2 / 3):
             cv2.line(frame, (int(w * f), 0), (int(w * f), h), (180, 180, 180), 1)
             cv2.line(frame, (0, int(h * f)), (w, int(h * f)), (180, 180, 180), 1)
+
+        rot_deg = int(getattr(cfg, "rotation", 0)) % 360
+        if rot_deg == 90:
+            frame = cv2.rotate(frame, cv2.ROTATE_90_CLOCKWISE)
+        elif rot_deg == 180:
+            frame = cv2.rotate(frame, cv2.ROTATE_180)
+        elif rot_deg == 270:
+            frame = cv2.rotate(frame, cv2.ROTATE_90_COUNTERCLOCKWISE)
         return frame

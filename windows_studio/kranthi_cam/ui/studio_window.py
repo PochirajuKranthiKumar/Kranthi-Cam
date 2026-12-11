@@ -269,7 +269,7 @@ QStatusBar {
 class KranthiCamStudioWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Kranthi Cam Studio v4.2 — Native Windows 11 Camera")
+        self.setWindowTitle("Kranthi Cam Studio v4.4 — Native Windows 11 Camera")
         self.resize(1380, 840)
         self.setStyleSheet(STUDIO_QSS)
 
@@ -444,7 +444,7 @@ class KranthiCamStudioWindow(QMainWindow):
         workspace.addWidget(scroll)
         outer.addLayout(workspace, stretch=1)
 
-        self.statusBar().showMessage("Kranthi Cam Studio v4.2 • Ready")
+        self.statusBar().showMessage("Kranthi Cam Studio v4.4 • Ready")
 
     def _make_card(self, title: str, collapsible: bool = False, expanded: bool = True) -> Tuple[QFrame, QVBoxLayout]:
         card = QFrame()
@@ -711,7 +711,7 @@ class KranthiCamStudioWindow(QMainWindow):
         self.cfg.rotation = next_rot
         if hasattr(self, "rot_dock_btn"):
             self.rot_dock_btn.setText(f"Rotate: {next_rot}°")
-        self._send_cam_cfg({"rotation_deg": next_rot})
+        self._send_cam_cfg({"rotation_deg": next_rot, "rotation": next_rot})
         self.statusBar().showMessage(f"Camera rotation set to {next_rot}°", 2500)
 
     def _toggle_torch(self) -> None:
@@ -816,6 +816,13 @@ class KranthiCamStudioWindow(QMainWindow):
                 "padding:6px 14px; color:#86EFAC; font-weight:600;"
             )
             self.dev_val.setText(t.device_name)
+            if t.remote_streaming is not None and t.remote_streaming != self.output.stream_active:
+                if t.remote_streaming:
+                    ok, msg = self.output.start_vcam(self.cfg.out_width, self.cfg.out_height, self.cfg.out_fps)
+                    self._sync_vcam_ui(ok, msg)
+                else:
+                    self.output.stop_vcam()
+                    self._sync_vcam_ui(False, "Stopped")
             lens_sig = [str(x.get("id", "")) for x in t.lenses if isinstance(x, dict)]
             if lens_sig and lens_sig != self._last_lenses_sig:
                 self._last_lenses_sig = lens_sig
@@ -839,7 +846,7 @@ class KranthiCamStudioWindow(QMainWindow):
                 self.phone_mic_combo.blockSignals(False)
             self.stat_val.setText(f"{t.width}×{t.height} @ {t.fps:.1f} FPS")
             self.statusBar().showMessage(
-                f"Kranthi Cam Studio v4.2 • {t.device_name} (Wi-Fi / LAN) • {t.width}×{t.height} @ {t.fps:.1f}fps • Output {self.cfg.out_width}×{self.cfg.out_height}"
+                f"Kranthi Cam Studio v4.4 • {t.device_name} (Wi-Fi / LAN) • {t.width}×{t.height} @ {t.fps:.1f}fps • Output {self.cfg.out_width}×{self.cfg.out_height}"
             )
             sig = [(int(r.get("width", 0)), int(r.get("height", 0))) for r in t.supported_resolutions]
             if sig and sig != self._last_res_signature:

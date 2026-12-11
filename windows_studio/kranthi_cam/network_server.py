@@ -39,6 +39,7 @@ def get_local_lan_ip() -> str:
 @dataclass
 class MobileTelemetry:
     connected: bool = False
+    remote_streaming: Optional[bool] = None
     platform: str = ""
     device_name: str = "No Device Connected"
     transport: str = "Wi-Fi"
@@ -214,6 +215,8 @@ class KranthiNetworkServer:
             self.telemetry.charging = data.get("charging")
             self.telemetry.thermal = data.get("thermal", "nominal")
             self.send_control({"type": "request_keyframe", "reason": "handshake_sync"})
+        elif mtype == "stream_state":
+            self.telemetry.remote_streaming = bool(data.get("streaming", False))
         elif mtype == "telemetry":
             self.telemetry.battery = data.get("battery", self.telemetry.battery)
             self.telemetry.charging = data.get("charging", self.telemetry.charging)

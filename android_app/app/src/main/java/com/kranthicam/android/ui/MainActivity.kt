@@ -50,6 +50,7 @@ import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
     private lateinit var encoderEngine: Camera2EncoderEngine
+    private var previewSurfaceView: SurfaceView? = null
     private lateinit var micStreamer: MicrophoneAudioStreamer
     private var availableMics = mutableStateOf<List<MicInfo>>(emptyList())
     private var showCameraSheet = mutableStateOf(false)
@@ -116,6 +117,7 @@ class MainActivity : ComponentActivity() {
                     val lensChanged = cfg.lensId != activeConfigState.value.lensId
                     activeConfigState.value = cfg
                     blackoutMode.value = cfg.blackout
+                    previewSurfaceView?.rotation = cfg.rotationDeg.toFloat()
                     if (lensChanged) refreshHardwareCapabilities(cfg.lensId)
                     encoderEngine.updateLiveControls(cfg)
                 }
@@ -172,6 +174,7 @@ class MainActivity : ComponentActivity() {
     private fun applyManualConfig(newConfig: CameraControlConfig) {
         val lensChanged = newConfig.lensId != activeConfigState.value.lensId
         activeConfigState.value = newConfig
+        previewSurfaceView?.rotation = newConfig.rotationDeg.toFloat()
         if (lensChanged) {
             refreshHardwareCapabilities(newConfig.lensId)
         }
@@ -335,6 +338,8 @@ class MainActivity : ComponentActivity() {
                     AndroidView(
                         factory = { ctx ->
                             SurfaceView(ctx).apply {
+                                previewSurfaceView = this
+                                rotation = cfg.rotationDeg.toFloat()
                                 holder.addCallback(object : SurfaceHolder.Callback {
                                     override fun surfaceCreated(h: SurfaceHolder) {
                                         encoderEngine.setPreviewSurface(h.surface)
@@ -346,7 +351,9 @@ class MainActivity : ComponentActivity() {
                                 })
                             }
                         },
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier.fillMaxSize().also {
+                            previewSurfaceView?.rotation = cfg.rotationDeg.toFloat()
+                        }
                     )
 
                     // Top-left Quality Badge (tap to open all mobile video qualities)
@@ -847,6 +854,14 @@ class MainActivity : ComponentActivity() {
             if (cfg.micEnabled) micStreamer.start(cfg.micId)
             isStreaming.value = true
             statusState.value = "Streaming to $host"
+            try {
+                val m = transport.javaClass.getDeclaredMethod("sendControlJson", org.json.JSONObject::class.java)
+                m.isAccessible = true
+                m.invoke(transport, org.json.JSONObject().apply {
+                    put("type", "stream_state")
+                    put("streaming", true)
+                })
+            } catch (_: Exception) {}
         } finally {
             isTransitioning = false
         }
@@ -856,6 +871,14 @@ class MainActivity : ComponentActivity() {
         if (isTransitioning) return
         isTransitioning = true
         try {
+            try {
+                val m = transport.javaClass.getDeclaredMethod("sendControlJson", org.json.JSONObject::class.java)
+                m.isAccessible = true
+                m.invoke(transport, org.json.JSONObject().apply {
+                    put("type", "stream_state")
+                    put("streaming", false)
+                })
+            } catch (_: Exception) {}
             isStreaming.value = false
             isConnected.value = false
             micStreamer.stop()
