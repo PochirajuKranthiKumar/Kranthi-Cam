@@ -174,7 +174,10 @@ class MainActivity : ComponentActivity() {
     private fun applyManualConfig(newConfig: CameraControlConfig) {
         val lensChanged = newConfig.lensId != activeConfigState.value.lensId
         activeConfigState.value = newConfig
-        previewSurfaceView?.rotation = newConfig.rotationDeg.toFloat()
+        runOnUiThread {
+            previewSurfaceView?.rotation = newConfig.rotationDeg.toFloat()
+            previewSurfaceView?.invalidate()
+        }
         if (lensChanged) {
             refreshHardwareCapabilities(newConfig.lensId)
         }
@@ -551,8 +554,9 @@ class MainActivity : ComponentActivity() {
                                 subtitle = "Turn Camera",
                                 modifier = Modifier.weight(1f),
                                 onClick = {
-                                    val nextRot = (cfg.rotationDeg + 90) % 360
-                                    applyManualConfig(cfg.copy(rotationDeg = nextRot))
+                                    val cur = activeConfigState.value
+                                    val nextRot = (cur.rotationDeg + 90) % 360
+                                    applyManualConfig(cur.copy(rotationDeg = nextRot))
                                 }
                             )
                         }

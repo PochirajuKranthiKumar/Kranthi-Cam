@@ -269,7 +269,7 @@ QStatusBar {
 class KranthiCamStudioWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Kranthi Cam Studio v4.4 — Native Windows 11 Camera")
+        self.setWindowTitle("Kranthi Cam Studio v4.5 — Native Windows 11 Camera")
         self.resize(1380, 840)
         self.setStyleSheet(STUDIO_QSS)
 
@@ -287,6 +287,7 @@ class KranthiCamStudioWindow(QMainWindow):
         self._blackout_on = False
         self._last_res_signature: List[Tuple[int, int]] = []
         self._stream_busy = False
+        self._last_remote_stream_state = None
         self._last_lenses_sig: List[str] = []
         self._last_mics_sig: List[str] = []
         self._grade_sliders: List[Tuple[QSlider, QLabel, int]] = []
@@ -444,7 +445,7 @@ class KranthiCamStudioWindow(QMainWindow):
         workspace.addWidget(scroll)
         outer.addLayout(workspace, stretch=1)
 
-        self.statusBar().showMessage("Kranthi Cam Studio v4.4 • Ready")
+        self.statusBar().showMessage("Kranthi Cam Studio v4.5 • Ready")
 
     def _make_card(self, title: str, collapsible: bool = False, expanded: bool = True) -> Tuple[QFrame, QVBoxLayout]:
         card = QFrame()
@@ -771,6 +772,7 @@ class KranthiCamStudioWindow(QMainWindow):
                 self.statusBar().showMessage("Stream started", 2500)
         finally:
             self._stream_busy = False
+        self._last_remote_stream_state = None
 
     def _toggle_record(self) -> None:
         if self.output.recording:
@@ -790,7 +792,7 @@ class KranthiCamStudioWindow(QMainWindow):
             self.statusBar().showMessage(f"Snapshot saved: {p}", 3500)
 
     def _on_tick(self) -> None:
-        raw = self.server.get_latest_frame()
+        raw = self.server.get_latest_frame() if self.output.stream_active else None
         processed = self.pipeline.process(raw, self.cfg)
         self._last_frame = processed
         self.output.dispatch_frame(processed)
@@ -816,11 +818,12 @@ class KranthiCamStudioWindow(QMainWindow):
                 "padding:6px 14px; color:#86EFAC; font-weight:600;"
             )
             self.dev_val.setText(t.device_name)
-            if t.remote_streaming is not None and t.remote_streaming != self.output.stream_active:
-                if t.remote_streaming:
+            if t.remote_streaming is not None and t.remote_streaming != self._last_remote_stream_state:
+                self._last_remote_stream_state = t.remote_streaming
+                if t.remote_streaming and not self.output.stream_active:
                     ok, msg = self.output.start_vcam(self.cfg.out_width, self.cfg.out_height, self.cfg.out_fps)
                     self._sync_vcam_ui(ok, msg)
-                else:
+                elif (not t.remote_streaming) and self.output.stream_active:
                     self.output.stop_vcam()
                     self._sync_vcam_ui(False, "Stopped")
             lens_sig = [str(x.get("id", "")) for x in t.lenses if isinstance(x, dict)]
@@ -846,7 +849,7 @@ class KranthiCamStudioWindow(QMainWindow):
                 self.phone_mic_combo.blockSignals(False)
             self.stat_val.setText(f"{t.width}×{t.height} @ {t.fps:.1f} FPS")
             self.statusBar().showMessage(
-                f"Kranthi Cam Studio v4.4 • {t.device_name} (Wi-Fi / LAN) • {t.width}×{t.height} @ {t.fps:.1f}fps • Output {self.cfg.out_width}×{self.cfg.out_height}"
+                f"Kranthi Cam Studio v4.5 • {t.device_name} (Wi-Fi / LAN) • {t.width}×{t.height} @ {t.fps:.1f}fps • Output {self.cfg.out_width}×{self.cfg.out_height}"
             )
             sig = [(int(r.get("width", 0)), int(r.get("height", 0))) for r in t.supported_resolutions]
             if sig and sig != self._last_res_signature:
