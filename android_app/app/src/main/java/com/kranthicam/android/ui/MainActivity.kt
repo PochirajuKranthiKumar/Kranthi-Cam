@@ -478,56 +478,23 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier.padding(10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxWidth()
+                        Button(
+                            onClick = { toggleStreaming() },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isStreaming.value) accentRed else accentBlue
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(44.dp)
                         ) {
-                            Button(
-                                onClick = { toggleStreaming() },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (isStreaming.value) accentRed else accentBlue
-                                ),
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier
-                                    .weight(1.4f)
-                                    .height(44.dp)
-                            ) {
-                                Text(
-                                    text = if (isStreaming.value) "■  STOP STREAM" else "▶  START STREAM",
-                                    color = Color.White,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 13.sp,
-                                    maxLines = 1
-                                )
-                            }
-
-                            OutlinedButton(
-                                onClick = {
-                                    if (!isStreaming.value && pairedHostIp.value.isNotEmpty()) {
-                                        startStreaming(pairedHostIp.value, pairingToken, pairedCtrlPort, pairedMediaPort)
-                                    }
-                                    ContextCompat.startForegroundService(
-                                        this@MainActivity,
-                                        Intent(this@MainActivity, StreamingForegroundService::class.java)
-                                    )
-                                    moveTaskToBack(true)
-                                },
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, borderSubtle),
-                                colors = ButtonDefaults.outlinedButtonColors(containerColor = bgTile),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(44.dp)
-                            ) {
-                                Text(
-                                    text = "Run Background",
-                                    color = Color(0xFFE2E8F0),
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 12.sp,
-                                    maxLines = 1
-                                )
-                            }
+                            Text(
+                                text = if (isStreaming.value) "■  STOP STREAM" else "▶  START STREAM",
+                                color = Color.White,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 14.sp,
+                                maxLines = 1
+                            )
                         }
 
                         val activeMicLabel = availableMics.value.firstOrNull { it.id == cfg.micId }?.name
@@ -573,11 +540,38 @@ class MainActivity : ComponentActivity() {
                                 }
                             )
                             ControlTile(
+                                title = "Rotate (${cfg.rotationDeg}°)",
+                                subtitle = "Turn Camera",
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    val nextRot = (cfg.rotationDeg + 90) % 360
+                                    applyManualConfig(cfg.copy(rotationDeg = nextRot))
+                                }
+                            )
+                        }
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            ControlTile(
+                                title = "Flash / Torch",
+                                subtitle = if (cfg.torch) "Torch: ON" else "Torch: OFF",
+                                modifier = Modifier.weight(1f),
+                                onClick = { applyManualConfig(cfg.copy(torch = !cfg.torch)) }
+                            )
+                            ControlTile(
                                 title = "Run Background",
                                 subtitle = "Keep Video Live",
                                 modifier = Modifier.weight(1f),
                                 onClick = {
-                                    if (!isStreaming.value) toggleStreaming()
+                                    if (!isStreaming.value && pairedHostIp.value.isNotEmpty()) {
+                                        startStreaming(pairedHostIp.value, pairingToken, pairedCtrlPort, pairedMediaPort)
+                                    }
+                                    ContextCompat.startForegroundService(
+                                        this@MainActivity,
+                                        Intent(this@MainActivity, StreamingForegroundService::class.java)
+                                    )
                                     moveTaskToBack(true)
                                 }
                             )
