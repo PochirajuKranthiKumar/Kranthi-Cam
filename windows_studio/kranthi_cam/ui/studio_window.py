@@ -269,7 +269,7 @@ QStatusBar {
 class KranthiCamStudioWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Kranthi Cam Studio v4.6 — Native Windows 11 Camera")
+        self.setWindowTitle("Kranthi Cam Studio v4.7 — Native Windows 11 Camera")
         self.resize(1380, 840)
         self.setStyleSheet(STUDIO_QSS)
 
@@ -446,7 +446,7 @@ class KranthiCamStudioWindow(QMainWindow):
         workspace.addWidget(scroll)
         outer.addLayout(workspace, stretch=1)
 
-        self.statusBar().showMessage("Kranthi Cam Studio v4.6 • Ready")
+        self.statusBar().showMessage("Kranthi Cam Studio v4.7 • Ready")
 
     def _make_card(self, title: str, collapsible: bool = False, expanded: bool = True) -> Tuple[QFrame, QVBoxLayout]:
         card = QFrame()
@@ -804,10 +804,21 @@ class KranthiCamStudioWindow(QMainWindow):
 
     def _on_tick(self) -> None:
         try:
+            t = self.server.telemetry
+            if t.connected and not self.output.stream_active and self._last_remote_stream_state is None:
+                ok, msg = self.output.start_vcam(self.cfg.out_width, self.cfg.out_height, self.cfg.out_fps)
+                self._sync_vcam_ui(ok, msg)
+
             raw = self.server.get_latest_frame() if self.output.stream_active else None
-            processed = self.pipeline.process(raw, self.cfg)
+            try:
+                processed = self.pipeline.process(raw, self.cfg)
+            except Exception:
+                processed = self.pipeline.process(None, self.cfg)
+
             if processed is None or processed.size == 0:
+                self.preview.setText("Waiting for camera frames...")
                 return
+
             self._last_frame = processed
             self.output.dispatch_frame(processed)
 
@@ -821,8 +832,8 @@ class KranthiCamStudioWindow(QMainWindow):
                     Qt.TransformationMode.SmoothTransformation,
                 )
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            self.preview.setText(f"Stream preview error: {exc}")
 
     def _update_hud(self) -> None:
         t = self.server.telemetry
@@ -865,7 +876,7 @@ class KranthiCamStudioWindow(QMainWindow):
                 self.phone_mic_combo.blockSignals(False)
             self.stat_val.setText(f"{t.width}×{t.height} @ {t.fps:.1f} FPS")
             self.statusBar().showMessage(
-                f"Kranthi Cam Studio v4.6 • {t.device_name} (Wi-Fi / LAN) • {t.width}×{t.height} @ {t.fps:.1f}fps • Output {self.cfg.out_width}×{self.cfg.out_height}"
+                f"Kranthi Cam Studio v4.7 • {t.device_name} (Wi-Fi / LAN) • {t.width}×{t.height} @ {t.fps:.1f}fps • Output {self.cfg.out_width}×{self.cfg.out_height}"
             )
             sig = [(int(r.get("width", 0)), int(r.get("height", 0))) for r in t.supported_resolutions]
             if sig and sig != self._last_res_signature:
