@@ -155,6 +155,13 @@ class VideoPipeline:
         return frame
 
     def _zoom_pan(self, frame: np.ndarray, zoom: float, pan_x: float, pan_y: float) -> np.ndarray:
+        rot_deg = int(getattr(cfg, "rotation", 0)) % 360
+        if rot_deg == 90:
+            frame = np.ascontiguousarray(cv2.rotate(frame, cv2.ROTATE_90_CLOCKWISE))
+        elif rot_deg == 180:
+            frame = np.ascontiguousarray(cv2.rotate(frame, cv2.ROTATE_180))
+        elif rot_deg == 270:
+            frame = np.ascontiguousarray(cv2.rotate(frame, cv2.ROTATE_90_COUNTERCLOCKWISE))
         h, w = frame.shape[:2]
         zoom = float(np.clip(zoom, 1.0, 4.0))
         cw, ch = int(w / zoom), int(h / zoom)
@@ -256,11 +263,4 @@ class VideoPipeline:
             cv2.line(frame, (int(w * f), 0), (int(w * f), h), (180, 180, 180), 1)
             cv2.line(frame, (0, int(h * f)), (w, int(h * f)), (180, 180, 180), 1)
 
-        rot_deg = int(getattr(cfg, "rotation", 0)) % 360
-        if rot_deg == 90:
-            frame = cv2.rotate(frame, cv2.ROTATE_90_CLOCKWISE)
-        elif rot_deg == 180:
-            frame = cv2.rotate(frame, cv2.ROTATE_180)
-        elif rot_deg == 270:
-            frame = cv2.rotate(frame, cv2.ROTATE_90_COUNTERCLOCKWISE)
         return frame

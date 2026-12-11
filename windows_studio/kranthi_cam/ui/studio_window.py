@@ -269,7 +269,7 @@ QStatusBar {
 class KranthiCamStudioWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Kranthi Cam Studio v4.5 — Native Windows 11 Camera")
+        self.setWindowTitle("Kranthi Cam Studio v4.6 — Native Windows 11 Camera")
         self.resize(1380, 840)
         self.setStyleSheet(STUDIO_QSS)
 
@@ -288,6 +288,7 @@ class KranthiCamStudioWindow(QMainWindow):
         self._last_res_signature: List[Tuple[int, int]] = []
         self._stream_busy = False
         self._last_remote_stream_state = None
+        self._last_rot_click_ts = 0.0
         self._last_lenses_sig: List[str] = []
         self._last_mics_sig: List[str] = []
         self._grade_sliders: List[Tuple[QSlider, QLabel, int]] = []
@@ -445,7 +446,7 @@ class KranthiCamStudioWindow(QMainWindow):
         workspace.addWidget(scroll)
         outer.addLayout(workspace, stretch=1)
 
-        self.statusBar().showMessage("Kranthi Cam Studio v4.5 • Ready")
+        self.statusBar().showMessage("Kranthi Cam Studio v4.6 • Ready")
 
     def _make_card(self, title: str, collapsible: bool = False, expanded: bool = True) -> Tuple[QFrame, QVBoxLayout]:
         card = QFrame()
@@ -708,11 +709,20 @@ class KranthiCamStudioWindow(QMainWindow):
             self.statusBar().showMessage(f"Requested smartphone video quality: {w}×{h}", 3000)
 
     def _cycle_rotation(self) -> None:
-        next_rot = (int(self.cfg.rotation) + 90) % 360
+        import time
+        now = time.monotonic()
+        if now - self._last_rot_click_ts < 0.12:
+            return
+        self._last_rot_click_ts = now
+        cur_rot = int(getattr(self.cfg, "rotation", 0))
+        next_rot = ((cur_rot // 90) * 90 + 90) % 360
         self.cfg.rotation = next_rot
         if hasattr(self, "rot_dock_btn"):
             self.rot_dock_btn.setText(f"Rotate: {next_rot}°")
-        self._send_cam_cfg({"rotation_deg": next_rot, "rotation": next_rot})
+        try:
+            self._send_cam_cfg({"rotation_deg": next_rot, "rotation": next_rot})
+        except Exception:
+            pass
         self.statusBar().showMessage(f"Camera rotation set to {next_rot}°", 2500)
 
     def _toggle_torch(self) -> None:
@@ -773,6 +783,7 @@ class KranthiCamStudioWindow(QMainWindow):
         finally:
             self._stream_busy = False
         self._last_remote_stream_state = None
+        self._last_rot_click_ts = 0.0
 
     def _toggle_record(self) -> None:
         if self.output.recording:
@@ -792,21 +803,26 @@ class KranthiCamStudioWindow(QMainWindow):
             self.statusBar().showMessage(f"Snapshot saved: {p}", 3500)
 
     def _on_tick(self) -> None:
-        raw = self.server.get_latest_frame() if self.output.stream_active else None
-        processed = self.pipeline.process(raw, self.cfg)
-        self._last_frame = processed
-        self.output.dispatch_frame(processed)
+        try:
+            raw = self.server.get_latest_frame() if self.output.stream_active else None
+            processed = self.pipeline.process(raw, self.cfg)
+            if processed is None or processed.size == 0:
+                return
+            self._last_frame = processed
+            self.output.dispatch_frame(processed)
 
-        rgb = cv2.cvtColor(processed, cv2.COLOR_BGR2RGB)
-        h, w, ch = rgb.shape
-        qimg = QImage(rgb.data, w, h, ch * w, QImage.Format.Format_RGB888).copy()
-        self.preview.setPixmap(
-            QPixmap.fromImage(qimg).scaled(
-                self.preview.size(),
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
+            rgb = np.ascontiguousarray(cv2.cvtColor(processed, cv2.COLOR_BGR2RGB))
+            h, w, ch = rgb.shape
+            qimg = QImage(rgb.data, w, h, ch * w, QImage.Format.Format_RGB888).copy()
+            self.preview.setPixmap(
+                QPixmap.fromImage(qimg).scaled(
+                    self.preview.size(),
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
             )
-        )
+        except Exception:
+            pass
 
     def _update_hud(self) -> None:
         t = self.server.telemetry
@@ -849,7 +865,7 @@ class KranthiCamStudioWindow(QMainWindow):
                 self.phone_mic_combo.blockSignals(False)
             self.stat_val.setText(f"{t.width}×{t.height} @ {t.fps:.1f} FPS")
             self.statusBar().showMessage(
-                f"Kranthi Cam Studio v4.5 • {t.device_name} (Wi-Fi / LAN) • {t.width}×{t.height} @ {t.fps:.1f}fps • Output {self.cfg.out_width}×{self.cfg.out_height}"
+                f"Kranthi Cam Studio v4.6 • {t.device_name} (Wi-Fi / LAN) • {t.width}×{t.height} @ {t.fps:.1f}fps • Output {self.cfg.out_width}×{self.cfg.out_height}"
             )
             sig = [(int(r.get("width", 0)), int(r.get("height", 0))) for r in t.supported_resolutions]
             if sig and sig != self._last_res_signature:
