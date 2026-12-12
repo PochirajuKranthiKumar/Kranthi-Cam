@@ -13,7 +13,7 @@ final class CameraAudioCaptureEngine: NSObject, ObservableObject, AVCaptureVideo
     private var videoInput: AVCaptureDeviceInput?
     private var audioInput: AVCaptureDeviceInput?
     private var audioConverter: AVAudioConverter?
-    private let targetAudioFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48000, channels: 1, interleaved: true)!
+    private let targetAudioFormat: AVAudioFormat? = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48000, channels: 1, interleaved: true)
 
     @Published var availableLenses: [CameraLensOption] = []
     @Published var availableMics: [AudioInputOption] = []
@@ -301,8 +301,9 @@ final class CameraAudioCaptureEngine: NSObject, ObservableObject, AVCaptureVideo
               let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(fmtDesc) else { return }
         guard let srcFormat = AVAudioFormat(streamDescription: asbd) else { return }
 
+        guard let dstFormat = targetAudioFormat else { return }
         if audioConverter == nil || audioConverter?.inputFormat != srcFormat {
-            audioConverter = AVAudioConverter(from: srcFormat, to: targetAudioFormat)
+            audioConverter = AVAudioConverter(from: srcFormat, to: dstFormat)
         }
         guard let converter = audioConverter else { return }
 
@@ -318,9 +319,9 @@ final class CameraAudioCaptureEngine: NSObject, ObservableObject, AVCaptureVideo
         )
         guard statusCopy == noErr else { return }
 
-        let ratio = targetAudioFormat.sampleRate / srcFormat.sampleRate
+        let ratio = dstFormat.sampleRate / srcFormat.sampleRate
         let outCap = AVAudioFrameCount(Double(numSamples) * ratio) + 64
-        guard let outPCM = AVAudioPCMBuffer(pcmFormat: targetAudioFormat, frameCapacity: outCap) else { return }
+        guard let outPCM = AVAudioPCMBuffer(pcmFormat: dstFormat, frameCapacity: outCap) else { return }
 
         var consumed = false
         var err: NSError?

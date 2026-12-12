@@ -237,7 +237,9 @@ struct ContentView: View {
         .onAppear {
             UIApplication.shared.isIdleTimerDisabled = true
             wirePipelines()
-            capture.requestPermissionsAndStart()
+            DispatchQueue.main.async {
+                capture.requestPermissionsAndStart()
+            }
         }
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
