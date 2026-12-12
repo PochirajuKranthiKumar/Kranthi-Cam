@@ -1,0 +1,389 @@
+import SwiftUI
+import UIKit
+
+struct ContentView: View {
+    @StateObject private var capture = CameraAudioCaptureEngine()
+    @StateObject private var transport = KranthiTransportClient()
+
+    @State private var showQRScanner = false
+    @State private var showManualIpAlert = false
+    @State private var manualIpText = ""
+    @State private var showQualitySheet = false
+    @State private var showCameraSheet = false
+
+    private let bgDeep = Color(red: 0.039, green: 0.067, blue: 0.141)
+    private let bgCard = Color(red: 0.075, green: 0.114, blue: 0.212)
+    private let bgTile = Color(red: 0.102, green: 0.153, blue: 0.275)
+    private let borderSubtle = Color(red: 0.157, green: 0.227, blue: 0.388)
+    private let accentYellow = Color(red: 0.980, green: 0.800, blue: 0.082)
+    private let accentBlue = Color(red: 0.145, green: 0.388, blue: 0.922)
+    private let accentGreen = Color(red: 0.133, green: 0.773, blue: 0.369)
+    private let accentRed = Color(red: 0.863, green: 0.149, blue: 0.149)
+
+    var body: some View {
+        ZStack {
+            bgDeep.ignoresSafeArea()
+
+            if capture.currentConfig.blackout {
+                Color.black
+                    .ignoresSafeArea()
+                    .overlay(
+                        VStack(spacing: 8) {
+                            Text("KRANTHI-CAM STREAMING")
+                                .font(.caption.bold())
+                                .foregroundColor(.gray)
+                            Text("Tap anywhere to wake screen")
+                                .font(.caption2)
+                                .foregroundColor(.gray.opacity(0.7))
+                        }
+                    )
+                    .onTapGesture {
+                        var cfg = capture.currentConfig
+                        cfg.blackout = false
+                        capture.applyConfig(cfg)
+                    }
+            } else {
+                VStack(spacing: 10) {
+                    // Header Bar
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 0) {
+                                Text("Kranthi-")
+                                    .font(.title3.weight(.heavy))
+                                    .foregroundColor(.white)
+                                Text("Cam")
+                                    .font(.title3.weight(.heavy))
+                                    .foregroundColor(accentYellow)
+                            }
+                            Text("iOS Smartphone Webcam")
+                                .font(.caption2)
+                                .foregroundColor(.gray)
+                        }
+                        Spacer()
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(transport.isConnected ? accentGreen : accentYellow)
+                                .frame(width: 8, height: 8)
+                            Text(transport.statusText)
+                                .font(.caption.weight(.semibold))
+                                .foregroundColor(transport.isConnected ? accentGreen : .white)
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(transport.isConnected ? Color(red: 0.059, green: 0.180, blue: 0.133) : bgCard)
+                        .clipShape(Capsule())
+                        .overlay(Capsule().stroke(transport.isConnected ? accentGreen : borderSubtle, lineWidth: 1))
+                    }
+
+                    // Live Camera Preview
+                    ZStack {
+                        CameraPreviewView(session: capture.session)
+                            .clipShape(RoundedRectangle(cornerRadius: 14))
+                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(borderSubtle, lineWidth: 1))
+
+                        VStack {
+                            HStack {
+                                Button {
+                                    showQualitySheet = true
+                                } label: {
+                                    Text("\(capture.currentConfig.width)×\(capture.currentConfig.height) · \(capture.currentConfig.fps) FPS")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundColor(.white)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(Color.black.opacity(0.7))
+                                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                                }
+                                Spacer()
+                                Button {
+                                    var cfg = capture.currentConfig
+                                    cfg.torch.toggle()
+                                    capture.applyConfig(cfg)
+                                } label: {
+                                    Text(capture.currentConfig.torch ? "⚡ ON" : "⚡")
+                                        .font(.caption.bold())
+                                        .foregroundColor(capture.currentConfig.torch ? .black : .white)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 6)
+                                        .background(capture.currentConfig.torch ? accentYellow : Color.black.opacity(0.7))
+                                        .clipShape(Circle())
+                                }
+                            }
+                            Spacer()
+                            HStack {
+                                Text(activeLensName.uppercased())
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(Color.black.opacity(0.7))
+                                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                                Spacer()
+                                Text("H.264 · 48kHz Audio")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundColor(Color(red: 0.576, green: 0.773, blue: 0.992))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(Color.black.opacity(0.7))
+                                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                            }
+                        }
+                        .padding(10)
+                    }
+                    .frame(maxHeight: .infinity)
+
+                    // Pairing Card
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Windows PC (Wi-Fi / LAN)")
+                                .font(.caption2)
+                                .foregroundColor(.gray)
+                            Text(transport.pairedHostIp.isEmpty ? "Not Paired (Scan QR)" : transport.pairedHostIp)
+                                .font(.subheadline.bold())
+                                .foregroundColor(transport.isConnected ? accentGreen : .white)
+                        }
+                        Spacer()
+                        Button("Enter IP") {
+                            manualIpText = transport.pairedHostIp
+                            showManualIpAlert = true
+                        }
+                        .font(.caption.bold())
+                        .foregroundColor(accentYellow)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 10)
+                        .background(bgTile)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(borderSubtle, lineWidth: 1))
+
+                        Button("Scan QR") {
+                            if transport.isStreaming { transport.disconnect() }
+                            showQRScanner = true
+                        }
+                        .font(.caption.bold())
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(accentBlue)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
+                    .padding(12)
+                    .background(bgCard)
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(borderSubtle, lineWidth: 1))
+
+                    // Stream Controls Card
+                    VStack(spacing: 8) {
+                        Button {
+                            if transport.isStreaming {
+                                transport.disconnect()
+                            } else if !transport.pairedHostIp.isEmpty {
+                                transport.connect(host: transport.pairedHostIp)
+                            } else {
+                                showQRScanner = true
+                            }
+                        } label: {
+                            Text(transport.isStreaming ? "■  STOP STREAM" : "▶  START STREAM")
+                                .font(.subheadline.weight(.heavy))
+                                .foregroundColor(.white)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 44)
+                                .background(transport.isStreaming ? accentRed : accentBlue)
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                        }
+
+                        HStack(spacing: 8) {
+                            controlTile(title: "Cameras (\(capture.availableLenses.count))", subtitle: activeLensName) {
+                                showCameraSheet = true
+                            }
+                            controlTile(
+                                title: "Microphone",
+                                subtitle: capture.currentConfig.micEnabled ? "Mic Active (48kHz)" : "Mic Muted"
+                            ) {
+                                var cfg = capture.currentConfig
+                                cfg.micEnabled.toggle()
+                                capture.applyConfig(cfg)
+                            }
+                        }
+
+                        HStack(spacing: 8) {
+                            controlTile(
+                                title: "Video Quality",
+                                subtitle: "\(capture.currentConfig.width)×\(capture.currentConfig.height) @ \(capture.currentConfig.fps)fps",
+                                highlight: true
+                            ) {
+                                showQualitySheet = true
+                            }
+                            controlTile(
+                                title: "Flash / Torch",
+                                subtitle: capture.currentConfig.torch ? "Torch: ON" : "Torch: OFF"
+                            ) {
+                                var cfg = capture.currentConfig
+                                cfg.torch.toggle()
+                                capture.applyConfig(cfg)
+                            }
+                        }
+                    }
+                    .padding(10)
+                    .background(bgCard)
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(borderSubtle, lineWidth: 1))
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+            }
+        }
+        .onAppear {
+            UIApplication.shared.isIdleTimerDisabled = true
+            wirePipelines()
+            capture.requestPermissionsAndStart()
+        }
+        .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
+        }
+        .sheet(isPresented: $showQRScanner) {
+            QRScannerSheet { code in
+                transport.handleScannedPayload(code)
+            }
+        }
+        .sheet(isPresented: $showCameraSheet) {
+            cameraSelectorSheet
+        }
+        .sheet(isPresented: $showQualitySheet) {
+            qualitySelectorSheet
+        }
+        .alert("Connect to Windows PC IP", isPresented: $showManualIpAlert) {
+            TextField("e.g. 192.168.29.110", text: $manualIpText)
+                .keyboardType(.decimalPad)
+            Button("Connect") {
+                transport.connect(host: manualIpText)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Enter the PC LAN IP displayed under the QR code in Kranthi Cam Studio.")
+        }
+    }
+
+    private var activeLensName: String {
+        capture.availableLenses.first(where: { $0.id == capture.currentConfig.lensId })?.name ?? "Rear Camera"
+    }
+
+    @ViewBuilder
+    private func controlTile(title: String, subtitle: String, highlight: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.caption.bold())
+                    .foregroundColor(highlight ? accentYellow : .white)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.caption2)
+                    .foregroundColor(.gray)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(bgTile)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(highlight ? accentYellow : borderSubtle, lineWidth: 1))
+        }
+    }
+
+    private var cameraSelectorSheet: some View {
+        NavigationStack {
+            List(capture.availableLenses) { lens in
+                Button {
+                    var cfg = capture.currentConfig
+                    cfg.lensId = lens.id
+                    capture.applyConfig(cfg)
+                    showCameraSheet = false
+                } label: {
+                    HStack {
+                        Text(lens.name)
+                        Spacer()
+                        if lens.id == capture.currentConfig.lensId {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Select iPhone Camera")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .presentationDetents([.medium])
+    }
+
+    private var qualitySelectorSheet: some View {
+        NavigationStack {
+            List {
+                Section("Frame Rate") {
+                    Picker("FPS", selection: Binding(
+                        get: { capture.currentConfig.fps },
+                        set: { newFps in
+                            var cfg = capture.currentConfig
+                            cfg.fps = newFps
+                            capture.applyConfig(cfg)
+                        }
+                    )) {
+                        Text("24 FPS").tag(24)
+                        Text("30 FPS").tag(30)
+                        Text("60 FPS").tag(60)
+                    }
+                    .pickerStyle(.segmented)
+                }
+                Section("Resolution") {
+                    ForEach(capture.supportedQualities) { q in
+                        Button {
+                            var cfg = capture.currentConfig
+                            cfg.width = q.width
+                            cfg.height = q.height
+                            capture.applyConfig(cfg)
+                            showQualitySheet = false
+                        } label: {
+                            HStack {
+                                Text("\(q.label) (\(q.width)×\(q.height))")
+                                Spacer()
+                                if q.width == capture.currentConfig.width && q.height == capture.currentConfig.height {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Video Quality")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .presentationDetents([.medium])
+    }
+
+    private func wirePipelines() {
+        capture.onEncodedH264 = { payload, flags, ptsUs in
+            transport.sendMediaPacket(streamType: KranthiProtocol.streamH264, payload: payload, flags: flags, ptsUs: ptsUs)
+        }
+        capture.onEncodedPCM16 = { pcmData, ptsUs in
+            transport.sendMediaPacket(streamType: KranthiProtocol.streamPCM16, payload: pcmData, flags: 0, ptsUs: ptsUs)
+        }
+        transport.onKeyframeRequested = {
+            capture.requestKeyframe()
+        }
+        transport.getHandshakeMetadata = {
+            (capture.availableLenses, capture.supportedQualities)
+        }
+        transport.onRemoteConfig = { patch in
+            DispatchQueue.main.async {
+                var cfg = capture.currentConfig
+                if let lens = patch["lens_id"] as? String { cfg.lensId = lens }
+                if let micEn = patch["mic_enabled"] as? Bool { cfg.micEnabled = micEn }
+                if let w = patch["width"] as? Int, w > 0 { cfg.width = w }
+                if let h = patch["height"] as? Int, h > 0 { cfg.height = h }
+                if let fps = patch["fps"] as? Int, fps > 0 { cfg.fps = fps }
+                if let rot = patch["rotation_deg"] as? Int { cfg.rotationDeg = rot }
+                if let torch = patch["torch"] as? Bool { cfg.torch = torch }
+                if let bo = patch["blackout"] as? Bool { cfg.blackout = bo }
+                capture.applyConfig(cfg)
+            }
+        }
+    }
+}
