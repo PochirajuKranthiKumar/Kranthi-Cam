@@ -64,6 +64,8 @@ class MainActivity : ComponentActivity() {
     private var isStreaming = mutableStateOf(false)
     private var blackoutMode = mutableStateOf(false)
     private var showQualitySheet = mutableStateOf(false)
+    private var showManualIpDialog = mutableStateOf(false)
+    private var manualIpInput = mutableStateOf("")
     private var pairedHostIp = mutableStateOf("")
     private var pairedCtrlPort: Int = 8443
     private var pairedMediaPort: Int = 8444
@@ -111,6 +113,14 @@ class MainActivity : ComponentActivity() {
             registerForActivityResult(ActivityResultContracts.RequestPermission()) {}.launch(Manifest.permission.RECORD_AUDIO)
         }
         refreshHardwareCapabilities("0")
+        val prefs = getSharedPreferences("kranthi_cam_prefs", MODE_PRIVATE)
+        val savedIp = prefs.getString("last_host_ip", "") ?: ""
+        if (savedIp.isNotEmpty() && pairedHostIp.value.isEmpty()) {
+            pairedHostIp.value = savedIp
+            pairedCtrlPort = prefs.getInt("last_ctrl_port", 8443)
+            pairedMediaPort = prefs.getInt("last_media_port", 8444)
+            statusState.value = "Saved PC ($savedIp)"
+        }
 
         transport = StreamTransportClient(
             context = this,
@@ -225,6 +235,11 @@ class MainActivity : ComponentActivity() {
 
         if (parsedIp.isNotEmpty()) {
             pairedHostIp.value = parsedIp
+            getSharedPreferences("kranthi_cam_prefs", MODE_PRIVATE).edit()
+                .putString("last_host_ip", parsedIp)
+                .putInt("last_ctrl_port", parsedCtrl)
+                .putInt("last_media_port", parsedMedia)
+                .apply()
             pairedCtrlPort = parsedCtrl
             pairedMediaPort = parsedMedia
             pairingToken = parsedToken
@@ -476,14 +491,26 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
+                        OutlinedButton(
+                            onClick = {
+                                manualIpInput.value = if (pairedHostIp.value.isNotEmpty()) pairedHostIp.value else "127.0.0.1"
+                                showManualIpDialog.value = true
+                            },
+                            border = BorderStroke(1.dp, borderSubtle),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            modifier = Modifier.height(42.dp)
+                        ) {
+                            Text("IP / USB", color = accentYellow, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
                         Button(
                             onClick = { launchQrScanner() },
                             colors = ButtonDefaults.buttonColors(containerColor = accentBlue),
                             shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                             modifier = Modifier.height(42.dp)
                         ) {
-                            Text("Scan QR Code", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text("Scan QR", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         }
                     }
                 }
@@ -815,6 +842,60 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+            if (showManualIpDialog.value) {
+                AlertDialog(
+                    onDismissRequest = { showManualIpDialog.value = false },
+                    containerColor = bgCard,
+                    titleContentColor = Color.White,
+                    textContentColor = textMuted,
+                    title = { Text("Connect by PC IP or USB", fontWeight = FontWeight.Bold, fontSize = 16.sp) },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("Enter PC LAN IP (e.g. 192.168.29.110) or 127.0.0.1 after enabling USB ADB reverse.", fontSize = 12.sp)
+                            OutlinedTextField(
+                                value = manualIpInput.value,
+                                onValueChange = { manualIpInput.value = it },
+                                singleLine = true,
+                                label = { Text("PC IP Address") }
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(
+                                    selected = manualIpInput.value.trim() == "127.0.0.1",
+                                    onClick = { manualIpInput.value = "127.0.0.1" },
+                                    label = { Text("USB (127.0.0.1)", fontSize = 11.sp) }
+                                )
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                val ip = manualIpInput.value.trim()
+                                if (ip.isNotEmpty()) {
+                                    pairedHostIp.value = ip
+                                    pairingToken = ""
+                                    getSharedPreferences("kranthi_cam_prefs", MODE_PRIVATE).edit()
+                                        .putString("last_host_ip", ip)
+                                        .putInt("last_ctrl_port", pairedCtrlPort)
+                                        .putInt("last_media_port", pairedMediaPort)
+                                        .apply()
+                                    showManualIpDialog.value = false
+                                    startStreaming(ip, "", pairedCtrlPort, pairedMediaPort)
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = accentBlue)
+                        ) {
+                            Text("Connect", color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showManualIpDialog.value = false }) {
+                            Text("Cancel", color = textMuted)
+                        }
+                    }
+                )
+            }
 
     @Composable
     private fun ControlTile(

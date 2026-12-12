@@ -80,6 +80,54 @@ def bgr_to_nv12(frame_bgr: np.ndarray) -> bytes:
     return nv12.tobytes()
 
 
+
+def check_driver_health() -> Tuple[bool, str]:
+    """Check whether the OS-appropriate virtual camera driver is registered and ready."""
+    drv_dir = find_driver_dir()
+    if is_windows_11_or_newer():
+        if drv_dir and (drv_dir / "KranthiCamSource.dll").is_file() and (drv_dir / "KranthiCamVCamHost.dll").is_file():
+            return True, "Win11 Media Foundation Ready"
+        return False, "Win11 MF Driver Missing"
+    else:
+        try:
+            import winreg
+            key_path = r"CLSID\{860BB310-5D01-11d0-BD3B-00A0C911CE86}\Instance"
+            with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, key_path) as k:
+                idx = 0
+                while True:
+                    try:
+                        sub = winreg.EnumKey(k, idx)
+                        idx += 1
+                        with winreg.OpenKey(k, sub) as sk:
+                            val, _ = winreg.QueryValueEx(sk, "FriendlyName")
+                            if "Kranthi Cam" in str(val):
+                                return True, "Win10 DirectShow Registered"
+                    except OSError:
+                        break
+        except Exception:
+            pass
+        return False, "Win10 DirectShow Not Registered"
+
+
+def repair_virtual_camera_driver() -> Tuple[bool, str]:
+    """Run bundled driver registration script with UAC elevation if needed."""
+    drv_dir = find_driver_dir()
+    if drv_dir is None:
+        return False, "Driver directory not found."
+    bat = drv_dir / "register_kranthi_cam_driver.bat"
+    if not bat.is_file():
+        return False, f"Registration script missing: {bat}"
+    try:
+        if sys.platform == "win32":
+            rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", "cmd.exe", f'/c "{bat}"', str(drv_dir), 1)
+            if int(rc) > 32:
+                return True, "Driver registration launched (approve UAC prompt if shown)."
+            return False, f"UAC elevation cancelled or failed (code {rc})."
+        return False, "Windows only."
+    except Exception as exc:
+        return False, f"Driver repair error: {exc}"
+
+
 class FileBackedSharedFrameWriter:
     """Writes NV12 frames into C:\\ProgramData\\KranthiCam\\kranthi_frame.shm using a lock-free seqlock."""
 

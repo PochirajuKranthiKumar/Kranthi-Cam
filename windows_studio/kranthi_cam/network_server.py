@@ -1,13 +1,14 @@
-"""Dual-channel async TCP server (Control 8443 + Media 8444) + Bonjour mDNS."""
+"""Dual-channel async TCP server (Control 8443 + Media 8444) + Bonjour mDNS + Virtual Mic Audio Router."""
 
 import asyncio
 from dataclasses import dataclass, field
 import json
+import math
 import secrets
 import socket
 import threading
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 from zeroconf import ServiceInfo, Zeroconf
@@ -36,6 +37,37 @@ def get_local_lan_ip() -> str:
         s.close()
 
 
+def enumerate_audio_outputs() -> List[Tuple[str, Optional[int], bool]]:
+    """Return list of (label, sounddevice_index, is_virtual_cable) for routing phone mic audio."""
+    outputs: List[Tuple[str, Optional[int], bool]] = [("System Default Speakers / Output", None, False)]
+    try:
+        import sounddevice as sd
+        devices = sd.query_devices()
+        hostapis = sd.query_hostapis()
+        seen_names = set()
+        for idx, dev in enumerate(devices):
+            if int(dev.get("max_output_channels", 0)) <= 0:
+                continue
+            name = str(dev.get("name", f"Output {idx}")).strip()
+            api_idx = int(dev.get("hostapi", 0))
+            api_name = str(hostapis[api_idx].get("name", "")) if 0 <= api_idx < len(hostapis) else ""
+            if "WDM-KS" in api_name:
+                continue
+            key = name.lower()
+            if key in seen_names:
+                continue
+            seen_names.add(key)
+            is_vcable = any(k in key for k in ("cable input", "vb-audio", "voicemeeter", "virtual", "kranthi"))
+            tag = " [Virtual Mic Input]" if is_vcable else ""
+            outputs.append((f"{name}{tag}", idx, is_vcable))
+    except Exception:
+        pass
+    head = outputs[:1]
+    vcables = [x for x in outputs[1:] if x[2]]
+    others = [x for x in outputs[1:] if not x[2]]
+    return head + vcables + others
+
+
 @dataclass
 class MobileTelemetry:
     connected: bool = False
@@ -53,6 +85,8 @@ class MobileTelemetry:
     charging: Optional[bool] = None
     thermal: str = "nominal"
     last_frame_ts: float = 0.0
+    audio_level_pct: int = 0
+    last_audio_ts: float = 0.0
 
 
 class KranthiNetworkServer:
@@ -69,6 +103,7 @@ class KranthiNetworkServer:
         self._audio_lock = threading.Lock()
         self._latest_pcm: Optional[bytes] = None
         self._audio_out_stream = None
+        self._audio_output_device: Optional[int] = None
         self._audio_enabled = True
         self._frame_times: List[float] = []
         self._last_seq: Optional[int] = None
@@ -79,6 +114,10 @@ class KranthiNetworkServer:
         self._zeroconf: Optional[Zeroconf] = None
         self._service_info: Optional[ServiceInfo] = None
         self._running = False
+
+    def refresh_lan_ip(self) -> str:
+        self.lan_ip = get_local_lan_ip()
+        return self.lan_ip
 
     def qr_payload_json(self) -> str:
         return json.dumps({"ip": self.lan_ip, "c": self.control_port, "m": self.media_port}, separators=(",", ":"))
@@ -93,15 +132,46 @@ class KranthiNetworkServer:
 
     def stop(self) -> None:
         self._running = False
+        self._close_audio_stream()
         self._unregister_mdns()
         if self._loop and self._loop.is_running():
             self._loop.call_soon_threadsafe(self._loop.stop)
 
+    def _close_audio_stream(self) -> None:
+        with self._audio_lock:
+            if self._audio_out_stream is not None:
+                try:
+                    self._audio_out_stream.stop()
+                    self._audio_out_stream.close()
+                except Exception:
+                    pass
+                self._audio_out_stream = None
+
     def set_audio_output_enabled(self, enabled: bool) -> None:
         self._audio_enabled = enabled
+        if not enabled:
+            self.telemetry.audio_level_pct = 0
+
+    def set_audio_output_device(self, device_idx: Optional[int]) -> None:
+        if self._audio_output_device != device_idx:
+            self._audio_output_device = device_idx
+            self._close_audio_stream()
 
     def _play_pcm_chunk(self, pcm_bytes: bytes) -> None:
-        if not self._audio_enabled or not pcm_bytes:
+        if not pcm_bytes:
+            return
+        try:
+            samples = np.frombuffer(pcm_bytes, dtype=np.int16)
+            if samples.size > 0:
+                rms = float(np.sqrt(np.mean(samples.astype(np.float32) ** 2)))
+                db = 20.0 * math.log10(max(rms, 1.0) / 32768.0)
+                pct = int(max(0.0, min(100.0, (db + 54.0) * (100.0 / 50.0))))
+                self.telemetry.audio_level_pct = pct if self._audio_enabled else 0
+                self.telemetry.last_audio_ts = time.time()
+        except Exception:
+            pass
+
+        if not self._audio_enabled:
             return
         with self._audio_lock:
             self._latest_pcm = pcm_bytes
@@ -113,11 +183,12 @@ class KranthiNetworkServer:
                         channels=1,
                         dtype="int16",
                         blocksize=960,
+                        device=self._audio_output_device,
                     )
                     self._audio_out_stream.start()
                 self._audio_out_stream.write(pcm_bytes)
             except Exception:
-                pass
+                self._audio_out_stream = None
 
     def get_latest_frame(self) -> Optional[np.ndarray]:
         with self._frame_lock:
@@ -183,7 +254,7 @@ class KranthiNetworkServer:
         peer_ip = peer[0] if peer else ""
         self._ctrl_writer = writer
         self.telemetry.connected = True
-        self.telemetry.transport = "Wired USB" if peer_ip in ("127.0.0.1", "::1") else "Local Wi-Fi"
+        self.telemetry.transport = "Wired USB" if peer_ip in ("127.0.0.1", "::1") else "Wi-Fi / LAN"
 
         try:
             while self._running:
@@ -200,6 +271,7 @@ class KranthiNetworkServer:
                 self._ctrl_writer = None
                 self.telemetry.connected = False
                 self.telemetry.fps = 0.0
+                self.telemetry.audio_level_pct = 0
                 self.telemetry.device_name = "No Device Connected"
             writer.close()
 

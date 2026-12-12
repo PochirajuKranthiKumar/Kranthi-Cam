@@ -16,7 +16,9 @@ from PyQt6.QtWidgets import (
     QPushButton, QScrollArea, QSlider, QVBoxLayout, QWidget,
 )
 
-from kranthi_cam.network_server import KranthiNetworkServer
+from kranthi_cam.network_server import KranthiNetworkServer, enumerate_audio_outputs
+from kranthi_cam.usb_bridge import USBTransportBridge
+from kranthi_cam.virtual_camera import check_driver_health, repair_virtual_camera_driver
 from kranthi_cam.video_pipeline import StudioConfig, VideoPipeline
 from kranthi_cam.virtual_camera import VirtualCameraAndRecorder
 
@@ -270,7 +272,7 @@ QStatusBar {
 class KranthiCamStudioWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Kranthi Cam Studio v4.9 — Native Windows 11 Camera")
+        self.setWindowTitle("Kranthi Cam Studio v5.0 — Native Windows 11 Camera")
         self.resize(1380, 840)
         self.setStyleSheet(STUDIO_QSS)
 
@@ -418,6 +420,15 @@ class KranthiCamStudioWindow(QMainWindow):
         grid_btn.toggled.connect(lambda v: setattr(self.cfg, "show_grid", v))
         dock_l.addWidget(grid_btn)
 
+        self.mute_dock_btn = QPushButton("Mic: On")
+        self.mute_dock_btn.setCheckable(True)
+        self.mute_dock_btn.toggled.connect(self._toggle_mic_mute)
+        dock_l.addWidget(self.mute_dock_btn)
+
+        self.mic_meter_lbl = QLabel("Audio: 0%")
+        self.mic_meter_lbl.setStyleSheet("color:#93C5FD; font-family:Consolas; font-size:11px; padding:0 4px;")
+        dock_l.addWidget(self.mic_meter_lbl)
+
         self.rot_dock_btn = QPushButton("Rotate: 0°")
         self.rot_dock_btn.clicked.connect(self._cycle_rotation)
         dock_l.addWidget(self.rot_dock_btn)
@@ -451,7 +462,7 @@ class KranthiCamStudioWindow(QMainWindow):
         workspace.addWidget(scroll)
         outer.addLayout(workspace, stretch=1)
 
-        self.statusBar().showMessage("Kranthi Cam Studio v4.9 • Ready")
+        self.statusBar().showMessage("Kranthi Cam Studio v5.0 • Ready")
 
     def _make_card(self, title: str, collapsible: bool = False, expanded: bool = True) -> Tuple[QFrame, QVBoxLayout]:
         card = QFrame()
@@ -556,6 +567,25 @@ class KranthiCamStudioWindow(QMainWindow):
         self.pc_mic_audio_cb.toggled.connect(lambda v: (self.server.set_audio_output_enabled(v), self._send_cam_cfg({"mic_enabled": v})))
         l.addWidget(self.pc_mic_audio_cb)
 
+        route_lbl = QLabel("Route Phone Mic To (Virtual Mic / Output):")
+        route_lbl.setObjectName("MutedLabel")
+        l.addWidget(route_lbl)
+        self.audio_route_combo = QComboBox()
+        for out_label, out_dev_idx, _is_vc in enumerate_audio_outputs():
+            self.audio_route_combo.addItem(out_label, out_dev_idx)
+        self.audio_route_combo.currentIndexChanged.connect(self._on_audio_route_changed)
+        l.addWidget(self.audio_route_combo)
+
+        drv_row = QHBoxLayout()
+        _, drv_status_txt = check_driver_health()
+        self.drv_health_lbl = QLabel(drv_status_txt)
+        self.drv_health_lbl.setObjectName("MutedLabel")
+        repair_drv_btn = QPushButton("Repair Driver")
+        repair_drv_btn.clicked.connect(self._repair_driver_clicked)
+        drv_row.addWidget(self.drv_health_lbl, stretch=1)
+        drv_row.addWidget(repair_drv_btn)
+        l.addLayout(drv_row)
+
         row2 = QHBoxLayout()
         torch_btn = QPushButton("Flash / Torch")
         torch_btn.clicked.connect(self._toggle_torch)
@@ -647,6 +677,15 @@ class KranthiCamStudioWindow(QMainWindow):
         self.pair_hint_lbl.setObjectName("MutedLabel")
         self.pair_hint_lbl.setWordWrap(True)
         l.addWidget(self.pair_hint_lbl)
+
+        link_btn_row = QHBoxLayout()
+        usb_btn = QPushButton("Enable USB (ADB)")
+        usb_btn.clicked.connect(self._enable_usb_tunnel)
+        ip_refresh_btn = QPushButton("Refresh IP")
+        ip_refresh_btn.clicked.connect(self._refresh_lan_and_qr)
+        link_btn_row.addWidget(usb_btn)
+        link_btn_row.addWidget(ip_refresh_btn)
+        l.addLayout(link_btn_row)
         return card
 
     def _slider(self, layout: QVBoxLayout, label: str, mn: int, mx: int, init: int, cb) -> Tuple[QSlider, QLabel]:
@@ -757,6 +796,47 @@ class KranthiCamStudioWindow(QMainWindow):
         except Exception:
             pass
         self.statusBar().showMessage(f"Camera rotated to {next_rot}° (Rotate locked for 20s)", 3000)
+
+    def _toggle_mic_mute(self, muted: bool) -> None:
+        unmuted = not muted
+        self.server.set_audio_output_enabled(unmuted)
+        self._send_cam_cfg({"mic_enabled": unmuted})
+        if hasattr(self, "pc_mic_audio_cb"):
+            self.pc_mic_audio_cb.blockSignals(True)
+            self.pc_mic_audio_cb.setChecked(unmuted)
+            self.pc_mic_audio_cb.blockSignals(False)
+        if hasattr(self, "mute_dock_btn"):
+            self.mute_dock_btn.setText("Mic: Muted" if muted else "Mic: On")
+        self.statusBar().showMessage("Phone microphone muted" if muted else "Phone microphone active", 2000)
+
+    def _on_audio_route_changed(self, idx: int) -> None:
+        dev_idx = self.audio_route_combo.itemData(idx)
+        self.server.set_audio_output_device(dev_idx)
+        self.statusBar().showMessage(f"Audio routed to: {self.audio_route_combo.currentText()}", 3000)
+
+    def _repair_driver_clicked(self) -> None:
+        ok, msg = repair_virtual_camera_driver()
+        _, status_txt = check_driver_health()
+        if hasattr(self, "drv_health_lbl"):
+            self.drv_health_lbl.setText(status_txt)
+        self.statusBar().showMessage(msg, 4500)
+
+    def _enable_usb_tunnel(self) -> None:
+        ok, msg = USBTransportBridge.enable_android_adb_tunnel(self.server.control_port, self.server.media_port)
+        self.statusBar().showMessage(msg, 5000)
+        if hasattr(self, "pair_hint_lbl"):
+            self.pair_hint_lbl.setText(msg)
+
+    def _refresh_lan_and_qr(self) -> None:
+        ip = self.server.refresh_lan_ip()
+        self._render_qr()
+        if hasattr(self, "ip_lbl"):
+            self.ip_lbl.setText(
+                f"PC LAN IP:\n{ip}\n\n"
+                f"Control Port: {self.server.control_port}\n"
+                f"Media Port: {self.server.media_port}"
+            )
+        self.statusBar().showMessage(f"Refreshed LAN IP: {ip}", 2500)
 
     def _toggle_torch(self) -> None:
         self._torch_on = not self._torch_on
@@ -911,9 +991,11 @@ class KranthiCamStudioWindow(QMainWindow):
                     mname = str(m.get("name", f"Mic {mid}"))
                     self.phone_mic_combo.addItem(mname, mid)
                 self.phone_mic_combo.blockSignals(False)
+            if hasattr(self, "mic_meter_lbl"):
+                self.mic_meter_lbl.setText(f"Audio: {t.audio_level_pct}%")
             self.stat_val.setText(f"{t.width}×{t.height} @ {t.fps:.1f} FPS")
             self.statusBar().showMessage(
-                f"Kranthi Cam Studio v4.9 • {t.device_name} (Wi-Fi / LAN) • {t.width}×{t.height} @ {t.fps:.1f}fps • Output {self.cfg.out_width}×{self.cfg.out_height}"
+                f"Kranthi Cam Studio v5.0 • {t.device_name} (Wi-Fi / LAN) • {t.width}×{t.height} @ {t.fps:.1f}fps • Output {self.cfg.out_width}×{self.cfg.out_height}"
             )
             sig = [(int(r.get("width", 0)), int(r.get("height", 0))) for r in t.supported_resolutions]
             if sig and sig != self._last_res_signature:
