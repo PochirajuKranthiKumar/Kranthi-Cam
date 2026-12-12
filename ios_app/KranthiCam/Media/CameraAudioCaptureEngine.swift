@@ -186,9 +186,10 @@ final class CameraAudioCaptureEngine: NSObject, ObservableObject, AVCaptureVideo
         session.beginConfiguration()
         defer { session.commitConfiguration() }
 
-        if config.width >= 3840 && session.canSetSessionPreset(.hd4K3840x2160) {
+        let wants4K = config.width >= 3840 || config.height >= 2160
+        if wants4K && session.canSetSessionPreset(.hd4K3840x2160) {
             session.sessionPreset = .hd4K3840x2160
-        } else if config.width >= 1920 && session.canSetSessionPreset(.hd1920x1080) {
+        } else if (config.width >= 1920 || config.height >= 1080) && session.canSetSessionPreset(.hd1920x1080) {
             session.sessionPreset = .hd1920x1080
         } else if session.canSetSessionPreset(.hd1280x720) {
             session.sessionPreset = .hd1280x720
@@ -263,7 +264,14 @@ final class CameraAudioCaptureEngine: NSObject, ObservableObject, AVCaptureVideo
 
         let outW = (config.rotationDeg % 180 == 90) ? config.height : config.width
         let outH = (config.rotationDeg % 180 == 90) ? config.width : config.height
-        let effectiveBitrate = max(outW, outH) >= 3840 ? max(config.bitrateKbps, 32000) : config.bitrateKbps
+        let effectiveBitrate: Int
+        if max(outW, outH) >= 3840 {
+            effectiveBitrate = max(config.bitrateKbps, 40000)
+        } else if max(outW, outH) >= 1920 {
+            effectiveBitrate = max(config.bitrateKbps, 22000)
+        } else {
+            effectiveBitrate = max(config.bitrateKbps, 10000)
+        }
         encoder.configure(width: outW, height: outH, fps: config.fps, bitrateKbps: effectiveBitrate)
     }
 

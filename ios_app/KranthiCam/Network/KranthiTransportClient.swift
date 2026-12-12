@@ -102,7 +102,11 @@ final class KranthiTransportClient: ObservableObject {
 
         let tcpOptions = NWProtocolTCP.Options()
         tcpOptions.noDelay = true
+        tcpOptions.enableKeepalive = true
+        tcpOptions.connectionTimeout = 10
         let params = NWParameters(tls: nil, tcp: tcpOptions)
+        params.serviceClass = .interactiveVideo
+        params.includePeerToPeer = true
 
         let nwHost = NWEndpoint.Host(pairedHostIp)
         let cEndpoint = NWEndpoint.Port(rawValue: ctrlPort) ?? .init(integerLiteral: 8443)
@@ -264,7 +268,7 @@ final class KranthiTransportClient: ObservableObject {
     }
 
     private func receiveControlLoopLocked(conn: NWConnection) {
-        conn.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, isComplete, error in
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 262144) { [weak self] data, _, isComplete, error in
             guard let self else { return }
             if let data, !data.isEmpty {
                 self.ctrlRecvBuffer.append(data)

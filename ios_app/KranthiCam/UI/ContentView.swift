@@ -143,7 +143,7 @@ struct ContentView: View {
                                         .background(Color.black.opacity(0.72))
                                         .clipShape(RoundedRectangle(cornerRadius: 6))
                                     Spacer(minLength: 4)
-                                    Text("Max Wi-Fi · 48kHz Audio")
+                                    Text("Full Wi-Fi · 48kHz Audio")
                                         .font(.caption2.weight(.semibold))
                                         .foregroundColor(Color(red: 0.576, green: 0.773, blue: 0.992))
                                         .lineLimit(1)
