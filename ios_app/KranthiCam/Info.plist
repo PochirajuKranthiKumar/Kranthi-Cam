@@ -23,11 +23,11 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>Kranthi-Cam streams live camera video to Kranthi Cam Studio on your PC and scans pairing QR codes.</string>
+	<string>Kranthi-Cam uses your iPhone camera to stream live video to Kranthi Cam Studio on your PC and scan pairing QR codes.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Kranthi-Cam streams live microphone audio to Kranthi Cam Studio on your PC.</string>
+	<string>Kranthi-Cam uses your iPhone microphone to stream live audio to Kranthi Cam Studio on your PC.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Kranthi-Cam connects to Kranthi Cam Studio on your local Wi-Fi network to stream live video and audio.</string>
+	<string>Kranthi-Cam connects to Kranthi Cam Studio over your local Wi-Fi network.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_kranthicam._tcp</string>
