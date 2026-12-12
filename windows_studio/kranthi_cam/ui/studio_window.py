@@ -17,6 +17,31 @@ from PyQt6.QtWidgets import (
 )
 
 from kranthi_cam.network_server import KranthiNetworkServer
+
+
+def enumerate_system_audio_inputs():
+    items = [("System Default Audio Input Device", None)]
+    try:
+        import sounddevice as sd
+        devices = sd.query_devices()
+        hostapis = sd.query_hostapis()
+        seen = set()
+        for idx, d in enumerate(devices):
+            if int(d.get("max_input_channels", 0)) <= 0:
+                continue
+            api_idx = int(d.get("hostapi", 0))
+            api_name = str(hostapis[api_idx].get("name", "")) if 0 <= api_idx < len(hostapis) else ""
+            if "WDM-KS" in api_name:
+                continue
+            name = str(d.get("name", f"Input {idx}")).strip()
+            if name.lower() in seen:
+                continue
+            seen.add(name.lower())
+            items.append((name, idx))
+    except Exception:
+        pass
+    return items
+
 from kranthi_cam.video_pipeline import StudioConfig, VideoPipeline
 from kranthi_cam.virtual_camera import VirtualCameraAndRecorder
 
@@ -270,7 +295,7 @@ QStatusBar {
 class KranthiCamStudioWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Kranthi Cam Studio v4.9 — Native Windows 11 Camera")
+        self.setWindowTitle("Kranthi Cam Studio v4.9.2 — Native Windows 11 Camera")
         self.resize(1380, 840)
         self.setStyleSheet(STUDIO_QSS)
 
@@ -288,6 +313,7 @@ class KranthiCamStudioWindow(QMainWindow):
         self._blackout_on = False
         self._last_res_signature: List[Tuple[int, int]] = []
         self._stream_busy = False
+        self._stream_paused = False
         self._last_remote_stream_state = None
         self._last_rot_click_ts = 0.0
         self._rot_cooldown_remaining = 0
@@ -395,10 +421,10 @@ class KranthiCamStudioWindow(QMainWindow):
         dock_l.setContentsMargins(12, 10, 12, 10)
         dock_l.setSpacing(10)
 
-        self.vcam_btn = QPushButton("Start Stream")
-        self.vcam_btn.setObjectName("PrimaryBtn")
-        self.vcam_btn.clicked.connect(self._toggle_vcam)
-        dock_l.addWidget(self.vcam_btn)
+        self.exit_btn = QPushButton("Exit App")
+        self.exit_btn.setObjectName("DangerBtn")
+        self.exit_btn.clicked.connect(self._exit_app_cleanly)
+        dock_l.addWidget(self.exit_btn)
 
         self.rec_btn = QPushButton("● Record MP4")
         self.rec_btn.clicked.connect(self._toggle_record)
@@ -408,10 +434,10 @@ class KranthiCamStudioWindow(QMainWindow):
         snap_btn.clicked.connect(self._take_snap)
         dock_l.addWidget(snap_btn)
 
-        self.af_dock_btn = QPushButton("Auto-Framing")
-        self.af_dock_btn.setCheckable(True)
-        self.af_dock_btn.toggled.connect(self._sync_auto_frame)
-        dock_l.addWidget(self.af_dock_btn)
+        self.pause_dock_btn = QPushButton("Pause Stream")
+        self.pause_dock_btn.setCheckable(True)
+        self.pause_dock_btn.toggled.connect(self._toggle_pause_stream)
+        dock_l.addWidget(self.pause_dock_btn)
 
         grid_btn = QPushButton("Grid")
         grid_btn.setCheckable(True)
@@ -451,7 +477,7 @@ class KranthiCamStudioWindow(QMainWindow):
         workspace.addWidget(scroll)
         outer.addLayout(workspace, stretch=1)
 
-        self.statusBar().showMessage("Kranthi Cam Studio v4.9 • Ready")
+        self.statusBar().showMessage("Kranthi Cam Studio v4.9.2 • Ready")
 
     def _make_card(self, title: str, collapsible: bool = False, expanded: bool = True) -> Tuple[QFrame, QVBoxLayout]:
         card = QFrame()
@@ -543,13 +569,14 @@ class KranthiCamStudioWindow(QMainWindow):
         self.phone_cam_combo.activated.connect(self._on_phone_cam_selected)
         l.addWidget(self.phone_cam_combo)
 
-        mic_lbl = QLabel("Smartphone Microphone (for Calls):")
+        mic_lbl = QLabel("System Default Audio Input Device:")
         mic_lbl.setObjectName("MutedLabel")
         l.addWidget(mic_lbl)
-        self.phone_mic_combo = QComboBox()
-        self.phone_mic_combo.addItem("Default Phone Microphone", 0)
-        self.phone_mic_combo.activated.connect(self._on_phone_mic_selected)
-        l.addWidget(self.phone_mic_combo)
+        self.sys_audio_in_combo = QComboBox()
+        for dev_label, dev_idx in enumerate_system_audio_inputs():
+            self.sys_audio_in_combo.addItem(dev_label, dev_idx)
+        self.sys_audio_in_combo.activated.connect(self._on_sys_audio_input_selected)
+        l.addWidget(self.sys_audio_in_combo)
 
         self.pc_mic_audio_cb = QCheckBox("Play Phone Mic Audio on PC")
         self.pc_mic_audio_cb.setChecked(True)
@@ -678,12 +705,40 @@ class KranthiCamStudioWindow(QMainWindow):
         qimg = QImage.fromData(buf.getvalue(), "PNG")
         self.qr_lbl.setPixmap(QPixmap.fromImage(qimg).scaled(172, 172, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.FastTransformation))
 
-    def _sync_auto_frame(self, enabled: bool) -> None:
-        self.cfg.auto_frame_enabled = enabled
-        if self.af_dock_btn.isChecked() != enabled:
-            self.af_dock_btn.blockSignals(True)
-            self.af_dock_btn.setChecked(enabled)
-            self.af_dock_btn.blockSignals(False)
+    def _toggle_pause_stream(self, paused: bool) -> None:
+        self._stream_paused = bool(paused)
+        if self._stream_paused:
+            self.pause_dock_btn.setText("Resume Stream")
+            self.vcam_pill.setText("● Stream: Paused")
+            self.vcam_pill.setStyleSheet(
+                "background:#2E230F; border:1px solid #FACC15; border-radius:16px;"
+                "padding:6px 14px; color:#FDE047; font-weight:700;"
+            )
+            self.stat_val.setText("Paused")
+            self.statusBar().showMessage("Streaming paused temporarily (holding last frame)", 3000)
+        else:
+            self.pause_dock_btn.setText("Pause Stream")
+            self._sync_vcam_ui(self.output.stream_active, "Live")
+            self.statusBar().showMessage("Streaming resumed", 2500)
+
+    def _exit_app_cleanly(self) -> None:
+        try:
+            self._frame_timer.stop()
+            self._hud_timer.stop()
+        except Exception:
+            pass
+        try:
+            self.output.shutdown()
+        except Exception:
+            pass
+        try:
+            self.server.stop()
+        except Exception:
+            pass
+        self.close()
+        app = QApplication.instance()
+        if app is not None:
+            app.quit()
 
     def _toggle_fullscreen(self) -> None:
         if self.isFullScreen():
@@ -701,10 +756,17 @@ class KranthiCamStudioWindow(QMainWindow):
         if lens_id is not None:
             self._send_cam_cfg({"lens_id": str(lens_id)})
 
-    def _on_phone_mic_selected(self, idx: int) -> None:
-        mic_id = self.phone_mic_combo.itemData(idx)
-        if mic_id is not None:
-            self._send_cam_cfg({"mic_id": int(mic_id), "mic_enabled": True})
+    def _on_sys_audio_input_selected(self, idx: int) -> None:
+        dev_label = self.sys_audio_in_combo.currentText()
+        dev_idx = self.sys_audio_in_combo.itemData(idx)
+        try:
+            import sounddevice as sd
+            if dev_idx is not None:
+                cur_out = sd.default.device[1] if isinstance(sd.default.device, (list, tuple)) else None
+                sd.default.device = (int(dev_idx), cur_out)
+        except Exception:
+            pass
+        self.statusBar().showMessage(f"Audio input set to: {dev_label}", 3000)
 
     def _on_phone_res_selected(self, idx: int) -> None:
         data = self.phone_res_combo.itemData(idx)
@@ -778,9 +840,14 @@ class KranthiCamStudioWindow(QMainWindow):
         self._sync_vcam_ui(ok, msg)
 
     def _sync_vcam_ui(self, active: bool, msg: str = "") -> None:
+        if self._stream_paused:
+            self.vcam_pill.setText("● Stream: Paused")
+            self.vcam_pill.setStyleSheet(
+                "background:#2E230F; border:1px solid #FACC15; border-radius:16px;"
+                "padding:6px 14px; color:#FDE047; font-weight:700;"
+            )
+            return
         if active:
-            self.vcam_btn.setText("Stop Stream")
-            self.vcam_btn.setObjectName("DangerBtn")
             self.vcam_pill.setText("● Stream: Live")
             self.vcam_pill.setStyleSheet(
                 "background:#0F2E22; border:1px solid #22C55E; border-radius:16px;"
@@ -788,17 +855,12 @@ class KranthiCamStudioWindow(QMainWindow):
             )
             self.drv_val.setText(self.output.active_backend_label or "Live")
         else:
-            self.vcam_btn.setText("Start Stream")
-            self.vcam_btn.setObjectName("PrimaryBtn")
-            self.vcam_pill.setText("● Stream: Stopped")
+            self.vcam_pill.setText("● Stream: Standby")
             self.vcam_pill.setStyleSheet(
                 "background:#131D36; border:1px solid #283A63; border-radius:16px;"
                 "padding:6px 14px; color:#94A3B8; font-weight:600;"
             )
-            self.drv_val.setText("Stopped")
-        self.vcam_btn.style().unpolish(self.vcam_btn)
-        self.vcam_btn.style().polish(self.vcam_btn)
-        self.vcam_btn.update()
+            self.drv_val.setText("Standby")
 
     def _toggle_vcam(self) -> None:
         if self._stream_busy:
@@ -815,6 +877,7 @@ class KranthiCamStudioWindow(QMainWindow):
                 self.statusBar().showMessage("Stream started", 2500)
         finally:
             self._stream_busy = False
+        self._stream_paused = False
         self._last_remote_stream_state = None
         self._last_rot_click_ts = 0.0
         self._rot_cooldown_remaining = 0
@@ -845,6 +908,11 @@ class KranthiCamStudioWindow(QMainWindow):
             if t.connected and not self.output.stream_active and self._last_remote_stream_state is None:
                 ok, msg = self.output.start_vcam(self.cfg.out_width, self.cfg.out_height, self.cfg.out_fps)
                 self._sync_vcam_ui(ok, msg)
+
+            if self._stream_paused:
+                if self._last_frame is not None:
+                    self.output.dispatch_frame(self._last_frame)
+                return
 
             raw = self.server.get_latest_frame() if self.output.stream_active else None
             try:
@@ -901,19 +969,10 @@ class KranthiCamStudioWindow(QMainWindow):
                     self.phone_cam_combo.addItem(lname, lid)
                 self.phone_cam_combo.blockSignals(False)
 
-            mic_sig = [str(m.get("id", "")) for m in t.microphones if isinstance(m, dict)]
-            if mic_sig and mic_sig != self._last_mics_sig:
-                self._last_mics_sig = mic_sig
-                self.phone_mic_combo.blockSignals(True)
-                self.phone_mic_combo.clear()
-                for m in t.microphones:
-                    mid = int(m.get("id", 0))
-                    mname = str(m.get("name", f"Mic {mid}"))
-                    self.phone_mic_combo.addItem(mname, mid)
-                self.phone_mic_combo.blockSignals(False)
-            self.stat_val.setText(f"{t.width}×{t.height} @ {t.fps:.1f} FPS")
+
+            self.stat_val.setText("Paused" if self._stream_paused else f"{t.width}×{t.height} @ {t.fps:.1f} FPS")
             self.statusBar().showMessage(
-                f"Kranthi Cam Studio v4.9 • {t.device_name} (Wi-Fi / LAN) • {t.width}×{t.height} @ {t.fps:.1f}fps • Output {self.cfg.out_width}×{self.cfg.out_height}"
+                f"Kranthi Cam Studio v4.9.2 • {t.device_name} (Wi-Fi / LAN) • {t.width}×{t.height} @ {t.fps:.1f}fps • Output {self.cfg.out_width}×{self.cfg.out_height}"
             )
             sig = [(int(r.get("width", 0)), int(r.get("height", 0))) for r in t.supported_resolutions]
             if sig and sig != self._last_res_signature:
