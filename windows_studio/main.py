@@ -3,7 +3,7 @@
 import sys
 import traceback
 from pathlib import Path
-from kranthi_cam.ui.studio_window import run_app
+from kranthi_cam.ui.studio_window import launch
 
 
 def _install_crash_logger() -> None:
@@ -23,4 +23,4 @@ def _install_crash_logger() -> None:
 
 if __name__ == "__main__":
     _install_crash_logger()
-    run_app()
+    launch()
