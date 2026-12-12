@@ -37,7 +37,7 @@ final class CameraAudioCaptureEngine: NSObject, ObservableObject, AVCaptureVideo
             self?.onEncodedH264?(payload, flags, ptsUs)
         }
         discoverLenses()
-        discoverAudioInputs()
+        availableMics = [AudioInputOption(id: "default", name: "iPhone Built-in Microphone")]
     }
 
     func discoverLenses() {
@@ -65,11 +65,23 @@ final class CameraAudioCaptureEngine: NSObject, ObservableObject, AVCaptureVideo
 
 
     func discoverAudioInputs() {
-        let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playAndRecord, mode: .videoChat, options: [.defaultToSpeaker, .allowBluetoothHFP])
-        try? session.setActive(true)
+        guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
+            DispatchQueue.main.async {
+                if self.availableMics.isEmpty {
+                    self.availableMics = [AudioInputOption(id: "default", name: "iPhone Built-in Microphone")]
+                }
+            }
+            return
+        }
+        let audioSession = AVAudioSession.sharedInstance()
+        do {
+            try audioSession.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
+            try audioSession.setActive(true)
+        } catch {
+            // Non-fatal on older iOS devices
+        }
         var list: [AudioInputOption] = []
-        if let inputs = session.availableInputs {
+        if let inputs = audioSession.availableInputs {
             for port in inputs {
                 list.append(AudioInputOption(id: port.uid, name: port.portName))
             }
@@ -102,7 +114,11 @@ final class CameraAudioCaptureEngine: NSObject, ObservableObject, AVCaptureVideo
                 DispatchQueue.main.async { self.lastError = "Camera permission denied in Settings." }
                 return
             }
-            AVCaptureDevice.requestAccess(for: .audio) { _ in
+            AVCaptureDevice.requestAccess(for: .audio) { [weak self] micGranted in
+                guard let self else { return }
+                if micGranted {
+                    self.discoverAudioInputs()
+                }
                 self.startSession()
             }
         }
@@ -191,6 +207,7 @@ final class CameraAudioCaptureEngine: NSObject, ObservableObject, AVCaptureVideo
         }
 
         if audioInput == nil,
+           AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
            let mic = AVCaptureDevice.default(for: .audio),
            let aInput = try? AVCaptureDeviceInput(device: mic),
            session.canAddInput(aInput) {
