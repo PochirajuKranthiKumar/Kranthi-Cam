@@ -1,4 +1,4 @@
-name: Build Kranthi Cam v3.2 (.exe + Win11 Native MF Driver + .apk)
+name: Build Kranthi Cam v4.9.3 (.exe + Win11 Native MF Driver + .apk + .ipa)
 
 on:
   workflow_dispatch:
@@ -115,3 +115,53 @@ jobs:
         with:
           name: KranthiCam-Android-APK
           path: android_app/app/build/outputs/apk/debug/Kranthi-Cam.apk
+
+  build-ios-ipa:
+    name: Build iOS App (.ipa for AltStore / Sideloadly / Xcode)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode Project
+        working-directory: ios_app
+        run: xcodegen generate
+
+      - name: Build Unsigned iOS App Bundle
+        working-directory: ios_app
+        run: |
+          set -o pipefail
+          xcodebuild -project KranthiCam.xcodeproj \
+            -scheme KranthiCam \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build
+
+      - name: Package Kranthi-Cam.ipa
+        working-directory: ios_app
+        run: |
+          rm -rf Payload Kranthi-Cam.ipa
+          mkdir -p Payload
+          APP_PATH=$(find build/Build/Products -maxdepth 3 -name "*.app" | head -n 1)
+          echo "Packaged app bundle: $APP_PATH"
+          test -n "$APP_PATH"
+          cp -R "$APP_PATH" Payload/
+          zip -qry Kranthi-Cam.ipa Payload
+
+      - name: Upload iOS IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: KranthiCam-iOS-IPA
+          path: ios_app/Kranthi-Cam.ipa
