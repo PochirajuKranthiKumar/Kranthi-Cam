@@ -12,8 +12,8 @@ android {
         applicationId = "com.kranthicam.android"
         minSdk = 29
         targetSdk = 35
-        versionCode = 18
-        versionName = "2.9.0"
+        versionCode = 19
+        versionName = "2.9.1"
     }
 
     buildFeatures {

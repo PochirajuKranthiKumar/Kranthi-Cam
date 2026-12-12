@@ -638,7 +638,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-
             if (showCameraSheet.value) {
                 ModalBottomSheet(
                     onDismissRequest = { showCameraSheet.value = false },
@@ -841,7 +840,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-    }
 
             if (showManualIpDialog.value) {
                 AlertDialog(
@@ -896,6 +894,7 @@ class MainActivity : ComponentActivity() {
                     }
                 )
             }
+    }
 
     @Composable
     private fun ControlTile(
