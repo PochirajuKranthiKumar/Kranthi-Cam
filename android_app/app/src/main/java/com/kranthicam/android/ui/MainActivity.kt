@@ -560,23 +560,7 @@ class MainActivity : ComponentActivity() {
                                     showQualitySheet.value = true
                                 }
                             )
-                            ControlTile(
-                                title = if (rotCooldown > 0) "Rotate (${cfg.rotationDeg}°) · ${rotCooldown}s" else "Rotate (${cfg.rotationDeg}°)",
-                                subtitle = if (rotCooldown > 0) "Wait ${rotCooldown}s..." else "Turn Camera",
-                                enabled = (rotCooldown == 0),
-                                modifier = Modifier.weight(1f),
-                                onClick = {
-                                    val now = android.os.SystemClock.elapsedRealtime()
-                                    if (rotateCooldownSec.intValue > 0 || (now - lastRotateClickMs) < 20_000L) {
-                                        return@ControlTile
-                                    }
-                                    lastRotateClickMs = now
-                                    rotateCooldownSec.intValue = 20
-                                    val cur = activeConfigState.value
-                                    val nextRot = ((cur.rotationDeg / 90) * 90 + 90) % 360
-                                    applyManualConfig(cur.copy(rotationDeg = nextRot))
-                                }
-                            )
+
                         }
 
                         Row(
