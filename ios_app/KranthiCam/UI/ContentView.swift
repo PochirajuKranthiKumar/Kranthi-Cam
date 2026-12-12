@@ -25,258 +25,290 @@ struct ContentView: View {
     var body: some View {
         GeometryReader { geo in
             let isLandscape = geo.size.width > geo.size.height
-            let isCompactHeight = geo.size.height < 700
+            let isCompactHeight = geo.size.height < 720
             let hPad: CGFloat = geo.size.width >= 768 ? 24 : 12
             let vSpacing: CGFloat = isCompactHeight ? 6 : 10
             let previewHeight: CGFloat = isLandscape
-                ? max(160, geo.size.height * 0.44)
-                : min(max(180, geo.size.height * (isCompactHeight ? 0.30 : 0.38)), geo.size.height * 0.46)
+                ? max(165, geo.size.height * 0.44)
+                : min(max(210, geo.size.height * (isCompactHeight ? 0.33 : 0.40)), geo.size.height * 0.46)
 
             ZStack {
                 bgDeep.ignoresSafeArea()
 
-                if capture.currentConfig.blackout {
-                    Color.black
-                        .ignoresSafeArea()
-                        .overlay(
-                            VStack(spacing: 8) {
-                                Text("KRANTHI-CAM STREAMING")
-                                    .font(.caption.bold())
-                                    .foregroundColor(.gray)
-                                Text("Tap anywhere to wake screen")
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: vSpacing) {
+                        // 1. Top Header Matching Android
+                        HStack(spacing: 8) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 0) {
+                                    Text("Kranthi-")
+                                        .font(isCompactHeight ? .headline.weight(.heavy) : .title3.weight(.heavy))
+                                        .foregroundColor(.white)
+                                    Text("Cam")
+                                        .font(isCompactHeight ? .headline.weight(.heavy) : .title3.weight(.heavy))
+                                        .foregroundColor(accentYellow)
+                                }
+                                Text("Smartphone Webcam · Max Wi-Fi")
                                     .font(.caption2)
-                                    .foregroundColor(.gray.opacity(0.7))
+                                    .foregroundColor(.gray)
+                                    .lineLimit(1)
                             }
-                        )
-                        .onTapGesture {
-                            var cfg = capture.currentConfig
-                            cfg.blackout = false
-                            capture.applyConfig(cfg)
+                            .layoutPriority(1)
+
+                            Spacer(minLength: 6)
+
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(transport.isConnected ? accentGreen : accentYellow)
+                                    .frame(width: 8, height: 8)
+                                Text(transport.isConnected ? "Connected" : "Scan QR Code to Pair")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundColor(transport.isConnected ? accentGreen : .white)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(transport.isConnected ? Color(red: 0.059, green: 0.180, blue: 0.133) : bgCard)
+                            .clipShape(Capsule())
+                            .overlay(Capsule().stroke(transport.isConnected ? accentGreen : borderSubtle, lineWidth: 1))
                         }
-                } else {
-                    ScrollView(.vertical, showsIndicators: false) {
-                        VStack(spacing: vSpacing) {
-                            // Responsive Header Bar
-                            HStack(spacing: 8) {
-                                VStack(alignment: .leading, spacing: 1) {
-                                    HStack(spacing: 0) {
-                                        Text("Kranthi-")
-                                            .font(isCompactHeight ? .headline.weight(.heavy) : .title3.weight(.heavy))
-                                            .foregroundColor(.white)
-                                        Text("Cam")
-                                            .font(isCompactHeight ? .headline.weight(.heavy) : .title3.weight(.heavy))
-                                            .foregroundColor(accentYellow)
+
+                        // 2. Live Preview Card with Blackout Mode Overlay
+                        ZStack {
+                            CameraPreviewView(session: capture.session)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .clipShape(RoundedRectangle(cornerRadius: 14))
+                                .overlay(RoundedRectangle(cornerRadius: 14).stroke(borderSubtle, lineWidth: 1))
+
+                            if capture.currentConfig.blackout {
+                                Color.black
+                                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                                    .overlay(
+                                        VStack(spacing: 6) {
+                                            Text("RUN BACKGROUND ACTIVE")
+                                                .font(.caption.bold())
+                                                .foregroundColor(accentYellow)
+                                            Text("Video stream stays live · Tap to wake")
+                                                .font(.caption2)
+                                                .foregroundColor(.gray)
+                                        }
+                                    )
+                                    .onTapGesture {
+                                        var cfg = capture.currentConfig
+                                        cfg.blackout = false
+                                        capture.applyConfig(cfg)
                                     }
-                                    Text("iOS Smartphone Webcam")
-                                        .font(.caption2)
-                                        .foregroundColor(.gray)
-                                        .lineLimit(1)
-                                }
-                                .layoutPriority(1)
-
-                                Spacer(minLength: 6)
-
-                                HStack(spacing: 6) {
-                                    Circle()
-                                        .fill(transport.isConnected ? accentGreen : accentYellow)
-                                        .frame(width: 8, height: 8)
-                                    Text(transport.statusText)
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundColor(transport.isConnected ? accentGreen : .white)
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.8)
-                                }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(transport.isConnected ? Color(red: 0.059, green: 0.180, blue: 0.133) : bgCard)
-                                .clipShape(Capsule())
-                                .overlay(Capsule().stroke(transport.isConnected ? accentGreen : borderSubtle, lineWidth: 1))
                             }
 
-                            // Responsive Live Camera Preview
-                            ZStack {
-                                CameraPreviewView(session: capture.session)
-                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                    .clipShape(RoundedRectangle(cornerRadius: 14))
-                                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(borderSubtle, lineWidth: 1))
-
-                                VStack {
-                                    HStack {
-                                        Button {
-                                            showQualitySheet = true
-                                        } label: {
-                                            Text("\(capture.currentConfig.width)×\(capture.currentConfig.height) · \(capture.currentConfig.fps) FPS")
-                                                .font(.caption.weight(.semibold))
-                                                .foregroundColor(.white)
-                                                .lineLimit(1)
-                                                .minimumScaleFactor(0.85)
-                                                .padding(.horizontal, 10)
-                                                .padding(.vertical, 5)
-                                                .background(Color.black.opacity(0.7))
-                                                .clipShape(RoundedRectangle(cornerRadius: 8))
-                                        }
-                                        Spacer()
-                                        Button {
-                                            var cfg = capture.currentConfig
-                                            cfg.torch.toggle()
-                                            capture.applyConfig(cfg)
-                                        } label: {
-                                            Text(capture.currentConfig.torch ? "⚡ ON" : "⚡")
-                                                .font(.caption.bold())
-                                                .foregroundColor(capture.currentConfig.torch ? .black : .white)
-                                                .padding(.horizontal, 10)
-                                                .padding(.vertical, 6)
-                                                .background(capture.currentConfig.torch ? accentYellow : Color.black.opacity(0.7))
-                                                .clipShape(Circle())
-                                        }
+                            VStack {
+                                HStack {
+                                    Button {
+                                        showQualitySheet = true
+                                    } label: {
+                                        Text("\(capture.currentConfig.width)×\(capture.currentConfig.height) · \(capture.currentConfig.fps) FPS")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundColor(.white)
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.85)
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 5)
+                                            .background(Color.black.opacity(0.72))
+                                            .clipShape(RoundedRectangle(cornerRadius: 8))
                                     }
                                     Spacer()
-                                    HStack(spacing: 6) {
-                                        Text(activeLensName.uppercased())
-                                            .font(.caption2.weight(.bold))
-                                            .foregroundColor(.white)
-                                            .lineLimit(1)
-                                            .minimumScaleFactor(0.8)
-                                            .padding(.horizontal, 8)
-                                            .padding(.vertical, 4)
-                                            .background(Color.black.opacity(0.7))
-                                            .clipShape(RoundedRectangle(cornerRadius: 6))
-                                        Spacer(minLength: 4)
-                                        Text("H.264 · 48kHz Audio")
-                                            .font(.caption2.weight(.semibold))
-                                            .foregroundColor(Color(red: 0.576, green: 0.773, blue: 0.992))
-                                            .lineLimit(1)
-                                            .minimumScaleFactor(0.8)
-                                            .padding(.horizontal, 8)
-                                            .padding(.vertical, 4)
-                                            .background(Color.black.opacity(0.7))
-                                            .clipShape(RoundedRectangle(cornerRadius: 6))
-                                    }
-                                }
-                                .padding(10)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .frame(height: previewHeight)
-
-                            // Responsive Pairing Card
-                            HStack(spacing: 8) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("Windows PC (Wi-Fi / LAN)")
-                                        .font(.caption2)
-                                        .foregroundColor(.gray)
-                                        .lineLimit(1)
-                                    Text(transport.pairedHostIp.isEmpty ? "Not Paired (Scan QR)" : transport.pairedHostIp)
-                                        .font(.subheadline.bold())
-                                        .foregroundColor(transport.isConnected ? accentGreen : .white)
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.85)
-                                }
-                                .layoutPriority(1)
-
-                                Spacer(minLength: 4)
-
-                                Button("Enter IP") {
-                                    manualIpText = transport.pairedHostIp
-                                    showManualIpAlert = true
-                                }
-                                .font(.caption.bold())
-                                .foregroundColor(accentYellow)
-                                .lineLimit(1)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 9)
-                                .background(bgTile)
-                                .clipShape(RoundedRectangle(cornerRadius: 10))
-                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(borderSubtle, lineWidth: 1))
-
-                                Button("Scan QR") {
-                                    if transport.isStreaming { transport.disconnect() }
-                                    showQRScanner = true
-                                }
-                                .font(.caption.bold())
-                                .foregroundColor(.white)
-                                .lineLimit(1)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 9)
-                                .background(accentBlue)
-                                .clipShape(RoundedRectangle(cornerRadius: 10))
-                            }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, isCompactHeight ? 9 : 12)
-                            .frame(maxWidth: .infinity)
-                            .background(bgCard)
-                            .clipShape(RoundedRectangle(cornerRadius: 14))
-                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(borderSubtle, lineWidth: 1))
-
-                            // Responsive Stream Controls Card
-                            VStack(spacing: isCompactHeight ? 6 : 8) {
-                                Button {
-                                    if transport.isStreaming {
-                                        transport.disconnect()
-                                    } else if !transport.pairedHostIp.isEmpty {
-                                        transport.connect(host: transport.pairedHostIp)
-                                    } else {
-                                        showQRScanner = true
-                                    }
-                                } label: {
-                                    Text(transport.isStreaming ? "■  STOP STREAM" : "▶  START STREAM")
-                                        .font(.subheadline.weight(.heavy))
-                                        .foregroundColor(.white)
-                                        .frame(maxWidth: .infinity)
-                                        .frame(height: isCompactHeight ? 40 : 44)
-                                        .background(transport.isStreaming ? accentRed : accentBlue)
-                                        .clipShape(RoundedRectangle(cornerRadius: 10))
-                                }
-
-                                HStack(spacing: 8) {
-                                    controlTile(
-                                        title: "Cameras (\(capture.availableLenses.count))",
-                                        subtitle: activeLensName,
-                                        compact: isCompactHeight
-                                    ) {
-                                        showCameraSheet = true
-                                    }
-                                    controlTile(
-                                        title: "Microphone (\(capture.availableMics.count + transport.windowsAudioInputs.count))",
-                                        subtitle: (capture.currentConfig.micEnabled || selectedWindowsMic != nil) ? activeMicName : "Mic Muted",
-                                        compact: isCompactHeight
-                                    ) {
-                                        capture.discoverAudioInputs()
-                                        showMicSheet = true
-                                    }
-                                }
-
-                                HStack(spacing: 8) {
-                                    controlTile(
-                                        title: "Video Quality",
-                                        subtitle: "\(capture.currentConfig.width)×\(capture.currentConfig.height) @ \(capture.currentConfig.fps)fps",
-                                        highlight: true,
-                                        compact: isCompactHeight
-                                    ) {
-                                        showQualitySheet = true
-                                    }
-                                    controlTile(
-                                        title: "Flash / Torch",
-                                        subtitle: capture.currentConfig.torch ? "Torch: ON" : "Torch: OFF",
-                                        compact: isCompactHeight
-                                    ) {
+                                    Button {
                                         var cfg = capture.currentConfig
                                         cfg.torch.toggle()
                                         capture.applyConfig(cfg)
+                                    } label: {
+                                        Text(capture.currentConfig.torch ? "⚡ ON" : "⚡")
+                                            .font(.caption.bold())
+                                            .foregroundColor(capture.currentConfig.torch ? .black : .white)
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 6)
+                                            .background(capture.currentConfig.torch ? accentYellow : Color.black.opacity(0.72))
+                                            .clipShape(Circle())
                                     }
                                 }
+                                Spacer()
+                                HStack(spacing: 6) {
+                                    Text(activeLensName.uppercased())
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundColor(.white)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.8)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(Color.black.opacity(0.72))
+                                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                                    Spacer(minLength: 4)
+                                    Text("Max Wi-Fi · 48kHz Audio")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundColor(Color(red: 0.576, green: 0.773, blue: 0.992))
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.8)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(Color.black.opacity(0.72))
+                                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                                }
                             }
-                            .padding(isCompactHeight ? 8 : 10)
-                            .frame(maxWidth: .infinity)
-                            .background(bgCard)
-                            .clipShape(RoundedRectangle(cornerRadius: 14))
-                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(borderSubtle, lineWidth: 1))
+                            .padding(10)
                         }
-                        .frame(maxWidth: geo.size.width >= 768 ? 680 : .infinity)
-                        .frame(minHeight: geo.size.height, alignment: .top)
-                        .padding(.horizontal, hPad)
-                        .padding(.vertical, isCompactHeight ? 6 : 8)
                         .frame(maxWidth: .infinity)
+                        .frame(height: previewHeight)
+
+                        // 3. Pairing Card Matching Android ("Scan QR Code")
+                        HStack(spacing: 8) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Windows PC (Auto Wi-Fi)")
+                                    .font(.caption2)
+                                    .foregroundColor(.gray)
+                                    .lineLimit(1)
+                                Text(transport.pairedHostIp.isEmpty ? "Not Paired (Scan QR)" : transport.pairedHostIp)
+                                    .font(.subheadline.bold())
+                                    .foregroundColor(transport.isConnected ? accentGreen : .white)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
+                            }
+                            .layoutPriority(1)
+
+                            Spacer(minLength: 4)
+
+                            Button("IP") {
+                                manualIpText = transport.pairedHostIp
+                                showManualIpAlert = true
+                            }
+                            .font(.caption.bold())
+                            .foregroundColor(accentYellow)
+                            .lineLimit(1)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 10)
+                            .background(bgTile)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(borderSubtle, lineWidth: 1))
+
+                            Button("Scan QR Code") {
+                                if transport.isStreaming { transport.disconnect() }
+                                showQRScanner = true
+                            }
+                            .font(.caption.bold())
+                            .foregroundColor(.white)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .background(accentBlue)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, isCompactHeight ? 9 : 11)
+                        .frame(maxWidth: .infinity)
+                        .background(bgCard)
+                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(borderSubtle, lineWidth: 1))
+
+                        // 4. Stream Controls Card Matching Android (Start Stream, 2x2 Grid, Run Background, Exit App)
+                        VStack(spacing: isCompactHeight ? 6 : 8) {
+                            Button {
+                                if transport.isStreaming {
+                                    transport.disconnect()
+                                } else if !transport.pairedHostIp.isEmpty {
+                                    transport.connect(host: transport.pairedHostIp)
+                                } else {
+                                    showQRScanner = true
+                                }
+                            } label: {
+                                Text(transport.isStreaming ? "■  STOP STREAM" : "▶  START STREAM")
+                                    .font(.subheadline.weight(.heavy))
+                                    .foregroundColor(.white)
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: isCompactHeight ? 42 : 46)
+                                    .background(transport.isStreaming ? accentRed : accentBlue)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                            }
+
+                            HStack(spacing: 8) {
+                                controlTile(
+                                    title: "Cameras (\(capture.availableLenses.count))",
+                                    subtitle: activeLensName,
+                                    compact: isCompactHeight
+                                ) {
+                                    showCameraSheet = true
+                                }
+                                controlTile(
+                                    title: "Microphone (\(capture.availableMics.count + transport.windowsAudioInputs.count))",
+                                    subtitle: (capture.currentConfig.micEnabled || selectedWindowsMic != nil) ? activeMicName : "Mic Muted",
+                                    compact: isCompactHeight
+                                ) {
+                                    capture.discoverAudioInputs()
+                                    showMicSheet = true
+                                }
+                            }
+
+                            HStack(spacing: 8) {
+                                controlTile(
+                                    title: "Video Quality",
+                                    subtitle: "\(capture.currentConfig.width)×\(capture.currentConfig.height) @ \(capture.currentConfig.fps)fps",
+                                    highlight: true,
+                                    compact: isCompactHeight
+                                ) {
+                                    showQualitySheet = true
+                                }
+                                controlTile(
+                                    title: "Flash / Torch",
+                                    subtitle: capture.currentConfig.torch ? "Torch: ON" : "Torch: OFF",
+                                    compact: isCompactHeight
+                                ) {
+                                    var cfg = capture.currentConfig
+                                    cfg.torch.toggle()
+                                    capture.applyConfig(cfg)
+                                }
+                            }
+
+                            // Full-width Run Background Card Matching Android
+                            controlTile(
+                                title: "Run Background",
+                                subtitle: capture.currentConfig.blackout ? "Screen Dimmed · Keep Video Live" : "Keep Video Live",
+                                highlight: capture.currentConfig.blackout,
+                                compact: isCompactHeight
+                            ) {
+                                var cfg = capture.currentConfig
+                                cfg.blackout.toggle()
+                                capture.applyConfig(cfg)
+                            }
+
+                            // Full-width Exit App Card Matching Android
+                            Button {
+                                exitAppCleanly()
+                            } label: {
+                                VStack(spacing: 2) {
+                                    Text("Exit App · Stop Stream & Close")
+                                        .font(.caption.bold())
+                                        .foregroundColor(Color(red: 1.0, green: 0.42, blue: 0.42))
+                                        .multilineTextAlignment(.center)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.85)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .frame(height: isCompactHeight ? 38 : 42)
+                                .background(Color(red: 0.22, green: 0.06, blue: 0.08))
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(red: 0.65, green: 0.16, blue: 0.18), lineWidth: 1))
+                            }
+                        }
+                        .padding(isCompactHeight ? 8 : 10)
+                        .frame(maxWidth: .infinity)
+                        .background(bgCard)
+                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(borderSubtle, lineWidth: 1))
                     }
+                    .frame(maxWidth: geo.size.width >= 768 ? 680 : .infinity)
+                    .frame(minHeight: geo.size.height, alignment: .top)
+                    .padding(.horizontal, hPad)
+                    .padding(.vertical, isCompactHeight ? 6 : 8)
+                    .frame(maxWidth: .infinity)
                 }
             }
         }
@@ -313,6 +345,15 @@ struct ContentView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Enter the PC LAN IP displayed under the QR code in Kranthi Cam Studio.")
+        }
+    }
+
+    private func exitAppCleanly() {
+        transport.disconnect()
+        capture.stopSession()
+        UIApplication.shared.isIdleTimerDisabled = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            exit(0)
         }
     }
 
