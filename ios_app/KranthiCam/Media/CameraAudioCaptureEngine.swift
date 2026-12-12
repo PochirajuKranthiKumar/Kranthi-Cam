@@ -16,6 +16,8 @@ final class CameraAudioCaptureEngine: NSObject, ObservableObject, AVCaptureVideo
     private let targetAudioFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48000, channels: 1, interleaved: true)!
 
     @Published var availableLenses: [CameraLensOption] = []
+    @Published var availableMics: [AudioInputOption] = []
+    @Published var selectedMobileMicId: String = "default"
     @Published var currentConfig = StudioControlState()
     @Published var isRunning = false
     @Published var lastError: String?
@@ -35,6 +37,7 @@ final class CameraAudioCaptureEngine: NSObject, ObservableObject, AVCaptureVideo
             self?.onEncodedH264?(payload, flags, ptsUs)
         }
         discoverLenses()
+        discoverAudioInputs()
     }
 
     func discoverLenses() {
@@ -57,6 +60,38 @@ final class CameraAudioCaptureEngine: NSObject, ObservableObject, AVCaptureVideo
             if !list.contains(where: { $0.id == self.currentConfig.lensId }), let first = list.first {
                 self.currentConfig.lensId = first.id
             }
+        }
+    }
+
+
+    func discoverAudioInputs() {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playAndRecord, mode: .videoChat, options: [.defaultToSpeaker, .allowBluetoothHFP])
+        try? session.setActive(true)
+        var list: [AudioInputOption] = []
+        if let inputs = session.availableInputs {
+            for port in inputs {
+                list.append(AudioInputOption(id: port.uid, name: port.portName))
+            }
+        }
+        if list.isEmpty {
+            list.append(AudioInputOption(id: "default", name: "iPhone Built-in Microphone"))
+        }
+        DispatchQueue.main.async {
+            self.availableMics = list
+            if !list.contains(where: { $0.id == self.selectedMobileMicId }), let first = list.first {
+                self.selectedMobileMicId = first.id
+            }
+        }
+    }
+
+    func selectMobileMic(uid: String) {
+        let session = AVAudioSession.sharedInstance()
+        if let port = session.availableInputs?.first(where: { $0.uid == uid }) {
+            try? session.setPreferredInput(port)
+        }
+        DispatchQueue.main.async {
+            self.selectedMobileMicId = uid
         }
     }
 
@@ -189,10 +224,17 @@ final class CameraAudioCaptureEngine: NSObject, ObservableObject, AVCaptureVideo
             case 270: angle = 0
             default: angle = 90
             }
-            if conn.isVideoRotationAngleSupported(angle) {
-                conn.videoRotationAngle = angle
+            if #available(iOS 17.0, *) {
+                if conn.isVideoRotationAngleSupported(angle) {
+                    conn.videoRotationAngle = angle
+                }
             } else if conn.isVideoOrientationSupported {
-                conn.videoOrientation = .landscapeRight
+                switch ((config.rotationDeg % 360) + 360) % 360 {
+                case 90: conn.videoOrientation = .portraitUpsideDown
+                case 180: conn.videoOrientation = .landscapeLeft
+                case 270: conn.videoOrientation = .portrait
+                default: conn.videoOrientation = .landscapeRight
+                }
             }
             if conn.isVideoMirroringSupported {
                 conn.isVideoMirrored = (videoInput?.device.position == .front)

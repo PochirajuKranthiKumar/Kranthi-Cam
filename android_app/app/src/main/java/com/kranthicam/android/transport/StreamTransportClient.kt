@@ -36,6 +36,7 @@ class StreamTransportClient(
     private val onControlConfig: (CameraControlConfig) -> Unit,
     private val onKeyframeRequested: () -> Unit,
     private val onHostResolved: (resolvedIp: String) -> Unit = {},
+    private val onWindowsAudioInputs: (List<Pair<Int, String>>) -> Unit = {},
     private val onStateChanged: (connected: Boolean, statusText: String) -> Unit
 ) {
     private var ctrlSocket: Socket? = null
@@ -302,6 +303,19 @@ class StreamTransportClient(
             val json = JSONObject(String(buf, Charsets.UTF_8))
             when (json.optString("type")) {
                 "request_keyframe" -> onKeyframeRequested()
+                "pc_audio_inputs" -> {
+                    val arr = json.optJSONArray("devices")
+                    val list = mutableListOf<Pair<Int, String>>()
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            val item = arr.optJSONObject(i) ?: continue
+                            val id = item.optInt("id", i)
+                            val name = item.optString("name", "Windows Audio Input")
+                            list.add(Pair(id, name))
+                        }
+                    }
+                    onWindowsAudioInputs(list)
+                }
                 "set_camera_config" -> {
                     lastConfig = lastConfig.copy(
                         lensId = json.optString("lens_id", lastConfig.lensId),
@@ -380,6 +394,13 @@ class StreamTransportClient(
         releaseMaxWifiLock()
         loopThread?.interrupt()
         loopThread = null
+    }
+
+    fun selectWindowsAudioInput(deviceId: Int) {
+        sendControlJson(JSONObject().apply {
+            put("type", "set_pc_audio_input")
+            put("device_id", deviceId)
+        })
     }
 
     fun disconnect() {

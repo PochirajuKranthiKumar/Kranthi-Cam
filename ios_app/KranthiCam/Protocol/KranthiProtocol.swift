@@ -78,3 +78,8 @@ struct StudioControlState {
     var torch: Bool = false
     var blackout: Bool = false
 }
+
+struct AudioInputOption: Identifiable, Hashable {
+    let id: String
+    let name: String
+}

@@ -10,6 +10,8 @@ struct ContentView: View {
     @State private var manualIpText = ""
     @State private var showQualitySheet = false
     @State private var showCameraSheet = false
+    @State private var showMicSheet = false
+    @State private var selectedWindowsMic: (id: Int, name: String)? = nil
 
     private let bgDeep = Color(red: 0.039, green: 0.067, blue: 0.141)
     private let bgCard = Color(red: 0.075, green: 0.114, blue: 0.212)
@@ -197,12 +199,11 @@ struct ContentView: View {
                                 showCameraSheet = true
                             }
                             controlTile(
-                                title: "Microphone",
-                                subtitle: capture.currentConfig.micEnabled ? "Mic Active (48kHz)" : "Mic Muted"
+                                title: "Microphone (\(capture.availableMics.count + transport.windowsAudioInputs.count))",
+                                subtitle: (capture.currentConfig.micEnabled || selectedWindowsMic != nil) ? activeMicName : "Mic Muted"
                             ) {
-                                var cfg = capture.currentConfig
-                                cfg.micEnabled.toggle()
-                                capture.applyConfig(cfg)
+                                capture.discoverAudioInputs()
+                                showMicSheet = true
                             }
                         }
 
@@ -249,6 +250,9 @@ struct ContentView: View {
         .sheet(isPresented: $showCameraSheet) {
             cameraSelectorSheet
         }
+        .sheet(isPresented: $showMicSheet) {
+            micSelectorSheet
+        }
         .sheet(isPresented: $showQualitySheet) {
             qualitySelectorSheet
         }
@@ -268,26 +272,101 @@ struct ContentView: View {
         capture.availableLenses.first(where: { $0.id == capture.currentConfig.lensId })?.name ?? "Rear Camera"
     }
 
+    private var activeMicName: String {
+        if let pcMic = selectedWindowsMic {
+            return pcMic.name
+        }
+        return capture.availableMics.first(where: { $0.id == capture.selectedMobileMicId })?.name ?? "iPhone Microphone"
+    }
+
     @ViewBuilder
     private func controlTile(title: String, subtitle: String, highlight: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .center, spacing: 2) {
                 Text(title)
                     .font(.caption.bold())
                     .foregroundColor(highlight ? accentYellow : .white)
+                    .multilineTextAlignment(.center)
                     .lineLimit(1)
                 Text(subtitle)
                     .font(.caption2)
                     .foregroundColor(.gray)
+                    .multilineTextAlignment(.center)
                     .lineLimit(1)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .center)
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
             .background(bgTile)
             .clipShape(RoundedRectangle(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).stroke(highlight ? accentYellow : borderSubtle, lineWidth: 1))
         }
+    }
+
+
+    private var micSelectorSheet: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Toggle("Enable Mobile Microphone", isOn: Binding(
+                        get: { capture.currentConfig.micEnabled },
+                        set: { enabled in
+                            var cfg = capture.currentConfig
+                            cfg.micEnabled = enabled
+                            capture.applyConfig(cfg)
+                        }
+                    ))
+                }
+
+                Section("Connected Mobile Audio Input Devices (\(capture.availableMics.count))") {
+                    ForEach(capture.availableMics) { mic in
+                        Button {
+                            selectedWindowsMic = nil
+                            capture.selectMobileMic(uid: mic.id)
+                            var cfg = capture.currentConfig
+                            cfg.micEnabled = true
+                            capture.applyConfig(cfg)
+                            showMicSheet = false
+                        } label: {
+                            HStack {
+                                Text(mic.name)
+                                Spacer()
+                                if selectedWindowsMic == nil && mic.id == capture.selectedMobileMicId && capture.currentConfig.micEnabled {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Section("Connected Windows App Audio Input Devices (\(transport.windowsAudioInputs.count))") {
+                    if transport.windowsAudioInputs.isEmpty {
+                        Text("Pair & connect with Windows Kranthi Cam Studio to list Windows audio inputs")
+                            .font(.caption)
+                            .foregroundColor(.gray)
+                    } else {
+                        ForEach(transport.windowsAudioInputs, id: \.0) { pcMic in
+                            Button {
+                                selectedWindowsMic = pcMic
+                                transport.selectWindowsAudioInput(deviceId: pcMic.id)
+                                showMicSheet = false
+                            } label: {
+                                HStack {
+                                    Text(pcMic.name)
+                                    Spacer()
+                                    if selectedWindowsMic?.id == pcMic.id && selectedWindowsMic?.name == pcMic.name {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Audio Input Devices")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .presentationDetents([.medium, .large])
     }
 
     private var cameraSelectorSheet: some View {
@@ -369,7 +448,7 @@ struct ContentView: View {
             capture.requestKeyframe()
         }
         transport.getHandshakeMetadata = {
-            (capture.availableLenses, capture.supportedQualities)
+            (capture.availableLenses, capture.availableMics, capture.supportedQualities)
         }
         transport.onRemoteConfig = { patch in
             DispatchQueue.main.async {

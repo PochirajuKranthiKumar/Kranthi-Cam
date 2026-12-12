@@ -7,6 +7,7 @@ final class KranthiTransportClient: ObservableObject {
     @Published var isStreaming = false
     @Published var statusText = "Scan QR Code or Enter PC IP"
     @Published var pairedHostIp: String = UserDefaults.standard.string(forKey: "kranthicam_last_ip") ?? ""
+    @Published var windowsAudioInputs: [(id: Int, name: String)] = []
 
     private var ctrlPort: UInt16 = KranthiProtocol.defaultControlPort
     private var mediaPort: UInt16 = KranthiProtocol.defaultMediaPort
@@ -22,7 +23,7 @@ final class KranthiTransportClient: ObservableObject {
 
     var onRemoteConfig: ((_ patch: [String: Any]) -> Void)?
     var onKeyframeRequested: (() -> Void)?
-    var getHandshakeMetadata: (() -> (lenses: [CameraLensOption], qualities: [VideoQualityOption]))?
+    var getHandshakeMetadata: (() -> (lenses: [CameraLensOption], mics: [AudioInputOption], qualities: [VideoQualityOption]))?
 
     func handleScannedPayload(_ raw: String) {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -70,6 +71,15 @@ final class KranthiTransportClient: ObservableObject {
         }
     }
 
+
+    func selectWindowsAudioInput(deviceId: Int) {
+        netQueue.async { [weak self] in
+            guard let self, let cConn = self.ctrlConn, cConn.state == .ready,
+                  let pkt = KranthiProtocol.encodeControlJSON(["type": "set_pc_audio_input", "device_id": deviceId]) else { return }
+            cConn.send(content: pkt, completion: .idempotent)
+        }
+    }
+
     func disconnect() {
         shouldReconnect = false
         sendStreamState(streaming: false)
@@ -81,6 +91,7 @@ final class KranthiTransportClient: ObservableObject {
             self.telemetryTimer = nil
             self.isConnected = false
             self.isStreaming = false
+            self.windowsAudioInputs = []
             self.statusText = self.pairedHostIp.isEmpty ? "Scan QR Code or Enter PC IP" : "Stopped (\(self.pairedHostIp))"
         }
     }
@@ -198,9 +209,10 @@ final class KranthiTransportClient: ObservableObject {
         let resJson: [[String: Any]] = (meta?.qualities ?? []).map {
             ["width": $0.width, "height": $0.height, "label": $0.label]
         }
-        let micsJson: [[String: Any]] = [
-            ["id": 0, "name": "iPhone Built-in Microphone"]
-        ]
+        let rawMics = meta?.mics ?? []
+        let micsJson: [[String: Any]] = rawMics.isEmpty
+            ? [["id": 0, "name": "iPhone Built-in Microphone"]]
+            : rawMics.enumerated().map { idx, m in ["id": idx, "name": m.name] }
 
         let handshake: [String: Any] = [
             "type": "handshake",
@@ -285,6 +297,18 @@ final class KranthiTransportClient: ObservableObject {
                     onKeyframeRequested?()
                 } else if type == "set_camera_config" {
                     onRemoteConfig?(json)
+                } else if type == "pc_audio_inputs" {
+                    var parsed: [(id: Int, name: String)] = []
+                    if let arr = json["devices"] as? [[String: Any]] {
+                        for (idx, item) in arr.enumerated() {
+                            let devId = (item["id"] as? Int) ?? idx
+                            let devName = (item["name"] as? String) ?? "Windows Audio Input"
+                            parsed.append((id: devId, name: devName))
+                        }
+                    }
+                    DispatchQueue.main.async {
+                        self.windowsAudioInputs = parsed
+                    }
                 }
             }
         }

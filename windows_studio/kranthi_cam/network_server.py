@@ -25,6 +25,35 @@ from kranthi_cam.protocol import (
 )
 
 
+
+
+def enumerate_pc_audio_inputs() -> List[Dict[str, Any]]:
+    """Return list of audio input devices available on the Windows PC."""
+    inputs: List[Dict[str, Any]] = []
+    try:
+        import sounddevice as sd
+        devices = sd.query_devices()
+        hostapis = sd.query_hostapis()
+        seen = set()
+        for idx, d in enumerate(devices):
+            if int(d.get("max_input_channels", 0)) <= 0:
+                continue
+            api_idx = int(d.get("hostapi", 0))
+            api_name = str(hostapis[api_idx].get("name", "")) if 0 <= api_idx < len(hostapis) else ""
+            if "WDM-KS" in api_name:
+                continue
+            name = str(d.get("name", f"PC Input {idx}")).strip()
+            if name.lower() in seen:
+                continue
+            seen.add(name.lower())
+            inputs.append({"id": int(idx), "name": name})
+    except Exception:
+        pass
+    if not inputs:
+        inputs.append({"id": -1, "name": "System Default Audio Input Device"})
+    return inputs
+
+
 def get_local_lan_ip() -> str:
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
@@ -215,12 +244,22 @@ class KranthiNetworkServer:
             self.telemetry.charging = data.get("charging")
             self.telemetry.thermal = data.get("thermal", "nominal")
             self.send_control({"type": "request_keyframe", "reason": "handshake_sync"})
+            self.send_control({"type": "pc_audio_inputs", "devices": enumerate_pc_audio_inputs()})
         elif mtype == "stream_state":
             self.telemetry.remote_streaming = bool(data.get("streaming", False))
         elif mtype == "telemetry":
             self.telemetry.battery = data.get("battery", self.telemetry.battery)
             self.telemetry.charging = data.get("charging", self.telemetry.charging)
             self.telemetry.thermal = data.get("thermal", self.telemetry.thermal)
+        elif mtype == "set_pc_audio_input":
+            dev_id = data.get("device_id")
+            try:
+                import sounddevice as sd
+                if dev_id is not None and int(dev_id) >= 0:
+                    cur_out = sd.default.device[1] if isinstance(sd.default.device, (list, tuple)) else None
+                    sd.default.device = (int(dev_id), cur_out)
+            except Exception:
+                pass
 
     async def _handle_media_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         sock = writer.get_extra_info("socket")

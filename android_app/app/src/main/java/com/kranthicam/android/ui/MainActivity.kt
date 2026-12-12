@@ -55,6 +55,8 @@ class MainActivity : ComponentActivity() {
     private var lastRotateClickMs = 0L
     private lateinit var micStreamer: MicrophoneAudioStreamer
     private var availableMics = mutableStateOf<List<MicInfo>>(emptyList())
+    private var windowsMics = mutableStateOf<List<Pair<Int, String>>>(emptyList())
+    private var selectedWindowsMic = mutableStateOf<Pair<Int, String>?>(null)
     private var showCameraSheet = mutableStateOf(false)
     private var showMicSheet = mutableStateOf(false)
     private lateinit var transport: StreamTransportClient
@@ -130,9 +132,18 @@ class MainActivity : ComponentActivity() {
                     if (pairedHostIp.value.isNotEmpty()) pairedHostIp.value = resolvedIp
                 }
             },
+            onWindowsAudioInputs = { pcList ->
+                runOnUiThread {
+                    windowsMics.value = pcList
+                }
+            },
             onStateChanged = { ok, txt ->
                 runOnUiThread {
                     isConnected.value = ok
+                    if (!ok) {
+                        windowsMics.value = emptyList()
+                        selectedWindowsMic.value = null
+                    }
                     statusState.value = txt
                 }
             }
@@ -518,7 +529,9 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
-                        val activeMicLabel = availableMics.value.firstOrNull { it.id == cfg.micId }?.name
+                        val totalAudioInputs = availableMics.value.size + windowsMics.value.size
+                        val activeMicLabel = selectedWindowsMic.value?.second
+                            ?: availableMics.value.firstOrNull { it.id == cfg.micId }?.name
                             ?: availableMics.value.firstOrNull()?.name
                             ?: "Phone Microphone"
 
@@ -536,8 +549,8 @@ class MainActivity : ComponentActivity() {
                                 }
                             )
                             ControlTile(
-                                title = "Microphone",
-                                subtitle = if (cfg.micEnabled) activeMicLabel else "Mic Muted",
+                                title = "Microphone (${totalAudioInputs})",
+                                subtitle = if (cfg.micEnabled || selectedWindowsMic.value != null) activeMicLabel else "Mic Muted",
                                 modifier = Modifier.weight(1f),
                                 onClick = {
                                     refreshHardwareCapabilities(cfg.lensId)
@@ -657,32 +670,46 @@ class MainActivity : ComponentActivity() {
                     containerColor = bgCard,
                     contentColor = Color.White
                 ) {
-                    Column(
+                    LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(max = 440.dp)
                             .padding(horizontal = 16.dp)
                             .padding(bottom = 20.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Select Microphone", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                            FilterChip(
-                                selected = cfg.micEnabled,
-                                onClick = { applyManualConfig(cfg.copy(micEnabled = !cfg.micEnabled)) },
-                                label = { Text(if (cfg.micEnabled) "Mic Enabled" else "Mic Muted") }
+                        item {
+                            Row(
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Audio Input Devices", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                                FilterChip(
+                                    selected = cfg.micEnabled,
+                                    onClick = { applyManualConfig(cfg.copy(micEnabled = !cfg.micEnabled)) },
+                                    label = { Text(if (cfg.micEnabled) "Mic Enabled" else "Mic Muted") }
+                                )
+                            }
+                        }
+
+                        item {
+                            Text(
+                                text = "Connected Mobile Audio Input Devices (${availableMics.value.size})",
+                                color = accentYellow,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp
                             )
                         }
-                        availableMics.value.forEach { mic ->
-                            val isSel = (cfg.micId == mic.id && cfg.micEnabled)
+
+                        items(availableMics.value) { mic ->
+                            val isSel = (selectedWindowsMic.value == null && cfg.micId == mic.id && cfg.micEnabled)
                             Surface(
                                 color = if (isSel) Color(0x332563EB) else bgTile,
                                 shape = RoundedCornerShape(10.dp),
                                 border = BorderStroke(1.dp, if (isSel) accentYellow else borderSubtle),
                                 modifier = Modifier.fillMaxWidth().clickable {
+                                    selectedWindowsMic.value = null
                                     applyManualConfig(cfg.copy(micId = mic.id, micEnabled = true))
                                     showMicSheet.value = false
                                 }
@@ -692,8 +719,62 @@ class MainActivity : ComponentActivity() {
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)
                                 ) {
-                                    Text(mic.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                    Text(mic.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f))
                                     if (isSel) Text("✓ Active", color = accentYellow, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                }
+                            }
+                        }
+
+                        item {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = if (windowsMics.value.isNotEmpty())
+                                    "Connected Windows App Audio Input Devices (${windowsMics.value.size})"
+                                else
+                                    "Connected Windows App Audio Input Devices (Connect PC to load)",
+                                color = Color(0xFF93C5FD),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp
+                            )
+                        }
+
+                        if (windowsMics.value.isEmpty()) {
+                            item {
+                                Surface(
+                                    color = bgTile,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, borderSubtle),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "Pair & connect with Windows Kranthi Cam Studio to list Windows audio inputs",
+                                        color = textMuted,
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            items(windowsMics.value) { pcMic ->
+                                val isSel = (selectedWindowsMic.value?.first == pcMic.first && selectedWindowsMic.value?.second == pcMic.second)
+                                Surface(
+                                    color = if (isSel) Color(0x332563EB) else bgTile,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, if (isSel) accentYellow else borderSubtle),
+                                    modifier = Modifier.fillMaxWidth().clickable {
+                                        selectedWindowsMic.value = pcMic
+                                        transport.selectWindowsAudioInput(pcMic.first)
+                                        showMicSheet.value = false
+                                    }
+                                ) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)
+                                    ) {
+                                        Text(pcMic.second, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                                        if (isSel) Text("✓ Active", color = accentYellow, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                    }
                                 }
                             }
                         }
@@ -830,27 +911,34 @@ class MainActivity : ComponentActivity() {
             shape = RoundedCornerShape(10.dp),
             border = BorderStroke(1.dp, if (!enabled) Color(0xFF1F2D4D) else if (highlight) accentYellow else borderSubtle),
             modifier = modifier
-                .height(50.dp)
+                .height(52.dp)
                 .clickable(enabled = enabled, onClick = onClick)
         ) {
             Column(
                 verticalArrangement = Arrangement.Center,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
             ) {
                 Text(
                     text = title,
                     color = if (!enabled) textMuted else if (highlight) accentYellow else Color.White,
                     fontWeight = FontWeight.Bold,
                     fontSize = 13.sp,
-                    maxLines = 1
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    maxLines = 1,
+                    modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(1.dp))
                 Text(
                     text = subtitle,
                     color = textMuted,
                     fontSize = 11.sp,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
         }

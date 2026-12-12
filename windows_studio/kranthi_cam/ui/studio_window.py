@@ -16,7 +16,7 @@ from PyQt6.QtWidgets import (
     QPushButton, QScrollArea, QSlider, QVBoxLayout, QWidget,
 )
 
-from kranthi_cam.network_server import KranthiNetworkServer
+from kranthi_cam.network_server import KranthiNetworkServer, enumerate_pc_audio_inputs
 
 
 def enumerate_system_audio_inputs():
@@ -295,7 +295,7 @@ QStatusBar {
 class KranthiCamStudioWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Kranthi Cam Studio v4.9.2 — Native Windows 11 Camera")
+        self.setWindowTitle("Kranthi Cam Studio v4.9.3 — Native Windows 11 Camera")
         self.resize(1380, 840)
         self.setStyleSheet(STUDIO_QSS)
 
@@ -477,7 +477,7 @@ class KranthiCamStudioWindow(QMainWindow):
         workspace.addWidget(scroll)
         outer.addLayout(workspace, stretch=1)
 
-        self.statusBar().showMessage("Kranthi Cam Studio v4.9.2 • Ready")
+        self.statusBar().showMessage("Kranthi Cam Studio v4.9.3 • Ready")
 
     def _make_card(self, title: str, collapsible: bool = False, expanded: bool = True) -> Tuple[QFrame, QVBoxLayout]:
         card = QFrame()
@@ -758,14 +758,26 @@ class KranthiCamStudioWindow(QMainWindow):
 
     def _on_sys_audio_input_selected(self, idx: int) -> None:
         dev_label = self.sys_audio_in_combo.currentText()
-        dev_idx = self.sys_audio_in_combo.itemData(idx)
-        try:
-            import sounddevice as sd
-            if dev_idx is not None:
+        data = self.sys_audio_in_combo.itemData(idx)
+        if isinstance(data, tuple) and len(data) == 2:
+            kind, dev_id = data
+            if kind == "mobile":
+                self._send_cam_cfg({"mic_id": int(dev_id), "mic_enabled": True})
+            elif kind == "pc":
+                try:
+                    import sounddevice as sd
+                    if int(dev_id) >= 0:
+                        cur_out = sd.default.device[1] if isinstance(sd.default.device, (list, tuple)) else None
+                        sd.default.device = (int(dev_id), cur_out)
+                except Exception:
+                    pass
+        elif data is not None:
+            try:
+                import sounddevice as sd
                 cur_out = sd.default.device[1] if isinstance(sd.default.device, (list, tuple)) else None
-                sd.default.device = (int(dev_idx), cur_out)
-        except Exception:
-            pass
+                sd.default.device = (int(data), cur_out)
+            except Exception:
+                pass
         self.statusBar().showMessage(f"Audio input set to: {dev_label}", 3000)
 
     def _on_phone_res_selected(self, idx: int) -> None:
@@ -970,9 +982,21 @@ class KranthiCamStudioWindow(QMainWindow):
                 self.phone_cam_combo.blockSignals(False)
 
 
+            mic_sig = [str(m.get("id", "")) for m in t.microphones if isinstance(m, dict)]
+            if mic_sig and mic_sig != self._last_mics_sig:
+                self._last_mics_sig = mic_sig
+                self.sys_audio_in_combo.blockSignals(True)
+                self.sys_audio_in_combo.clear()
+                for m in t.microphones:
+                    mid = int(m.get("id", 0))
+                    mname = str(m.get("name", f"Mobile Mic {mid}"))
+                    self.sys_audio_in_combo.addItem(f"[Mobile] {mname}", ("mobile", mid))
+                for pdev in enumerate_pc_audio_inputs():
+                    self.sys_audio_in_combo.addItem(f"[Windows PC] {pdev['name']}", ("pc", int(pdev["id"])))
+                self.sys_audio_in_combo.blockSignals(False)
             self.stat_val.setText("Paused" if self._stream_paused else f"{t.width}×{t.height} @ {t.fps:.1f} FPS")
             self.statusBar().showMessage(
-                f"Kranthi Cam Studio v4.9.2 • {t.device_name} (Wi-Fi / LAN) • {t.width}×{t.height} @ {t.fps:.1f}fps • Output {self.cfg.out_width}×{self.cfg.out_height}"
+                f"Kranthi Cam Studio v4.9.3 • {t.device_name} (Wi-Fi / LAN) • {t.width}×{t.height} @ {t.fps:.1f}fps • Output {self.cfg.out_width}×{self.cfg.out_height}"
             )
             sig = [(int(r.get("width", 0)), int(r.get("height", 0))) for r in t.supported_resolutions]
             if sig and sig != self._last_res_signature:
