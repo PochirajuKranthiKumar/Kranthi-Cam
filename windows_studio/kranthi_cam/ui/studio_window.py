@@ -270,7 +270,7 @@ QStatusBar {
 class KranthiCamStudioWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Kranthi Cam Studio v4.8 — Native Windows 11 Camera")
+        self.setWindowTitle("Kranthi Cam Studio v4.9 — Native Windows 11 Camera")
         self.resize(1380, 840)
         self.setStyleSheet(STUDIO_QSS)
 
@@ -290,6 +290,10 @@ class KranthiCamStudioWindow(QMainWindow):
         self._stream_busy = False
         self._last_remote_stream_state = None
         self._last_rot_click_ts = 0.0
+        self._rot_cooldown_remaining = 0
+        self._rot_cooldown_timer = QTimer(self)
+        self._rot_cooldown_timer.setInterval(1000)
+        self._rot_cooldown_timer.timeout.connect(self._on_rot_cooldown_tick)
         self._last_lenses_sig: List[str] = []
         self._last_mics_sig: List[str] = []
         self._grade_sliders: List[Tuple[QSlider, QLabel, int]] = []
@@ -447,7 +451,7 @@ class KranthiCamStudioWindow(QMainWindow):
         workspace.addWidget(scroll)
         outer.addLayout(workspace, stretch=1)
 
-        self.statusBar().showMessage("Kranthi Cam Studio v4.8 • Ready")
+        self.statusBar().showMessage("Kranthi Cam Studio v4.9 • Ready")
 
     def _make_card(self, title: str, collapsible: bool = False, expanded: bool = True) -> Tuple[QFrame, QVBoxLayout]:
         card = QFrame()
@@ -555,10 +559,10 @@ class KranthiCamStudioWindow(QMainWindow):
         row2 = QHBoxLayout()
         torch_btn = QPushButton("Flash / Torch")
         torch_btn.clicked.connect(self._toggle_torch)
-        rot_btn = QPushButton("Rotate Camera (90°)")
-        rot_btn.clicked.connect(self._cycle_rotation)
+        self.rot_ctrl_btn = QPushButton("Rotate Camera (90°)")
+        self.rot_ctrl_btn.clicked.connect(self._cycle_rotation)
         row2.addWidget(torch_btn)
-        row2.addWidget(rot_btn)
+        row2.addWidget(self.rot_ctrl_btn)
         l.addLayout(row2)
 
         self._slider(l, "Digital Zoom (%)", 100, 300, 100, lambda v: setattr(self.cfg, "zoom", v / 100.0))
@@ -709,22 +713,50 @@ class KranthiCamStudioWindow(QMainWindow):
             self._send_cam_cfg({"width": w, "height": h})
             self.statusBar().showMessage(f"Requested smartphone video quality: {w}×{h}", 3000)
 
+    def _set_rotate_buttons_enabled(self, enabled: bool, remaining_sec: int = 0) -> None:
+        cur_rot = int(getattr(self.cfg, "rotation", 0)) % 360
+        if hasattr(self, "rot_dock_btn"):
+            self.rot_dock_btn.setEnabled(enabled)
+            if enabled:
+                self.rot_dock_btn.setText(f"Rotate: {cur_rot}°")
+            else:
+                self.rot_dock_btn.setText(f"Rotate: {cur_rot}° ({remaining_sec}s)")
+        if hasattr(self, "rot_ctrl_btn"):
+            self.rot_ctrl_btn.setEnabled(enabled)
+            if enabled:
+                self.rot_ctrl_btn.setText("Rotate Camera (90°)")
+            else:
+                self.rot_ctrl_btn.setText(f"Wait {remaining_sec}s...")
+
+    def _on_rot_cooldown_tick(self) -> None:
+        if self._rot_cooldown_remaining > 1:
+            self._rot_cooldown_remaining -= 1
+            self._set_rotate_buttons_enabled(False, self._rot_cooldown_remaining)
+        else:
+            self._rot_cooldown_remaining = 0
+            self._rot_cooldown_timer.stop()
+            self._set_rotate_buttons_enabled(True, 0)
+            self.statusBar().showMessage("Rotate button ready", 2000)
+
     def _cycle_rotation(self) -> None:
         import time
         now = time.monotonic()
-        if now - self._last_rot_click_ts < 0.12:
+        if self._rot_cooldown_remaining > 0 or (now - self._last_rot_click_ts) < 20.0:
+            rem = max(1, int(round(20.0 - (now - self._last_rot_click_ts))))
+            self.statusBar().showMessage(f"Please wait {rem}s before rotating again", 2000)
             return
         self._last_rot_click_ts = now
         cur_rot = int(getattr(self.cfg, "rotation", 0))
         next_rot = ((cur_rot // 90) * 90 + 90) % 360
         self.cfg.rotation = next_rot
-        if hasattr(self, "rot_dock_btn"):
-            self.rot_dock_btn.setText(f"Rotate: {next_rot}°")
+        self._rot_cooldown_remaining = 20
+        self._set_rotate_buttons_enabled(False, 20)
+        self._rot_cooldown_timer.start()
         try:
             self._send_cam_cfg({"rotation_deg": next_rot, "rotation": next_rot})
         except Exception:
             pass
-        self.statusBar().showMessage(f"Camera rotation set to {next_rot}°", 2500)
+        self.statusBar().showMessage(f"Camera rotated to {next_rot}° (Rotate locked for 20s)", 3000)
 
     def _toggle_torch(self) -> None:
         self._torch_on = not self._torch_on
@@ -785,6 +817,10 @@ class KranthiCamStudioWindow(QMainWindow):
             self._stream_busy = False
         self._last_remote_stream_state = None
         self._last_rot_click_ts = 0.0
+        self._rot_cooldown_remaining = 0
+        self._rot_cooldown_timer = QTimer(self)
+        self._rot_cooldown_timer.setInterval(1000)
+        self._rot_cooldown_timer.timeout.connect(self._on_rot_cooldown_tick)
 
     def _toggle_record(self) -> None:
         if self.output.recording:
@@ -877,7 +913,7 @@ class KranthiCamStudioWindow(QMainWindow):
                 self.phone_mic_combo.blockSignals(False)
             self.stat_val.setText(f"{t.width}×{t.height} @ {t.fps:.1f} FPS")
             self.statusBar().showMessage(
-                f"Kranthi Cam Studio v4.8 • {t.device_name} (Wi-Fi / LAN) • {t.width}×{t.height} @ {t.fps:.1f}fps • Output {self.cfg.out_width}×{self.cfg.out_height}"
+                f"Kranthi Cam Studio v4.9 • {t.device_name} (Wi-Fi / LAN) • {t.width}×{t.height} @ {t.fps:.1f}fps • Output {self.cfg.out_width}×{self.cfg.out_height}"
             )
             sig = [(int(r.get("width", 0)), int(r.get("height", 0))) for r in t.supported_resolutions]
             if sig and sig != self._last_res_signature:
