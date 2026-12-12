@@ -51,6 +51,8 @@ import org.json.JSONObject
 class MainActivity : ComponentActivity() {
     private lateinit var encoderEngine: Camera2EncoderEngine
     private var previewSurfaceView: SurfaceView? = null
+    private val rotateCooldownSec = mutableIntStateOf(0)
+    private var lastRotateClickMs = 0L
     private lateinit var micStreamer: MicrophoneAudioStreamer
     private var availableMics = mutableStateOf<List<MicInfo>>(emptyList())
     private var showCameraSheet = mutableStateOf(false)
@@ -244,6 +246,15 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun KranthiAndroidUI() {
         val cfg = activeConfigState.value
+        val rotCooldown = rotateCooldownSec.intValue
+        LaunchedEffect(rotCooldown) {
+            if (rotCooldown > 0) {
+                kotlinx.coroutines.delay(1000L)
+                if (rotateCooldownSec.intValue > 0) {
+                    rotateCooldownSec.intValue = rotateCooldownSec.intValue - 1
+                }
+            }
+        }
         val effectiveMbps = encoderEngine.resolveEffectiveBitrateKbps(cfg) / 1000
 
         if (blackoutMode.value) {
@@ -550,10 +561,21 @@ class MainActivity : ComponentActivity() {
                                 }
                             )
                             ControlTile(
-                                title = "Exit App",
-                                subtitle = "Stop & Close",
+                                title = if (rotCooldown > 0) "Rotate (${cfg.rotationDeg}°) · ${rotCooldown}s" else "Rotate (${cfg.rotationDeg}°)",
+                                subtitle = if (rotCooldown > 0) "Wait ${rotCooldown}s..." else "Turn Camera",
+                                enabled = (rotCooldown == 0),
                                 modifier = Modifier.weight(1f),
-                                onClick = { exitAppCleanly() }
+                                onClick = {
+                                    val now = android.os.SystemClock.elapsedRealtime()
+                                    if (rotateCooldownSec.intValue > 0 || (now - lastRotateClickMs) < 20_000L) {
+                                        return@ControlTile
+                                    }
+                                    lastRotateClickMs = now
+                                    rotateCooldownSec.intValue = 20
+                                    val cur = activeConfigState.value
+                                    val nextRot = ((cur.rotationDeg / 90) * 90 + 90) % 360
+                                    applyManualConfig(cur.copy(rotationDeg = nextRot))
+                                }
                             )
                         }
 
@@ -581,6 +603,24 @@ class MainActivity : ComponentActivity() {
                                     )
                                     moveTaskToBack(true)
                                 }
+                            )
+                        }
+
+                        Button(
+                            onClick = { exitAppCleanly() },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF1E293B),
+                                contentColor = Color(0xFFFCA5A5)
+                            ),
+                            border = BorderStroke(1.dp, Color(0xFF7F1D1D)),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(vertical = 8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Exit App · Stop Stream & Close",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp
                             )
                         }
                     }
@@ -798,23 +838,24 @@ class MainActivity : ComponentActivity() {
         subtitle: String,
         modifier: Modifier = Modifier,
         highlight: Boolean = false,
+        enabled: Boolean = true,
         onClick: () -> Unit
     ) {
         Surface(
-            color = bgTile,
+            color = if (enabled) bgTile else Color(0xFF0E162B),
             shape = RoundedCornerShape(10.dp),
-            border = BorderStroke(1.dp, if (highlight) accentYellow else borderSubtle),
+            border = BorderStroke(1.dp, if (!enabled) Color(0xFF1F2D4D) else if (highlight) accentYellow else borderSubtle),
             modifier = modifier
-                .height(54.dp)
-                .clickable(onClick = onClick)
+                .height(50.dp)
+                .clickable(enabled = enabled, onClick = onClick)
         ) {
             Column(
                 verticalArrangement = Arrangement.Center,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
             ) {
                 Text(
                     text = title,
-                    color = if (highlight) accentYellow else Color.White,
+                    color = if (!enabled) textMuted else if (highlight) accentYellow else Color.White,
                     fontWeight = FontWeight.Bold,
                     fontSize = 13.sp,
                     maxLines = 1
