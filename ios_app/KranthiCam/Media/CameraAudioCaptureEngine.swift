@@ -26,6 +26,7 @@ final class CameraAudioCaptureEngine: NSObject, ObservableObject, AVCaptureVideo
     var onEncodedPCM16: ((_ pcmData: Data, _ ptsUs: UInt64) -> Void)?
 
     let supportedQualities: [VideoQualityOption] = [
+        VideoQualityOption(label: "4K UHD", width: 3840, height: 2160),
         VideoQualityOption(label: "1080p Full HD", width: 1920, height: 1080),
         VideoQualityOption(label: "720p HD", width: 1280, height: 720),
         VideoQualityOption(label: "480p SD", width: 854, height: 480)
@@ -185,7 +186,9 @@ final class CameraAudioCaptureEngine: NSObject, ObservableObject, AVCaptureVideo
         session.beginConfiguration()
         defer { session.commitConfiguration() }
 
-        if config.width >= 1920 && session.canSetSessionPreset(.hd1920x1080) {
+        if config.width >= 3840 && session.canSetSessionPreset(.hd4K3840x2160) {
+            session.sessionPreset = .hd4K3840x2160
+        } else if config.width >= 1920 && session.canSetSessionPreset(.hd1920x1080) {
             session.sessionPreset = .hd1920x1080
         } else if session.canSetSessionPreset(.hd1280x720) {
             session.sessionPreset = .hd1280x720
@@ -260,7 +263,8 @@ final class CameraAudioCaptureEngine: NSObject, ObservableObject, AVCaptureVideo
 
         let outW = (config.rotationDeg % 180 == 90) ? config.height : config.width
         let outH = (config.rotationDeg % 180 == 90) ? config.width : config.height
-        encoder.configure(width: outW, height: outH, fps: config.fps, bitrateKbps: config.bitrateKbps)
+        let effectiveBitrate = max(outW, outH) >= 3840 ? max(config.bitrateKbps, 32000) : config.bitrateKbps
+        encoder.configure(width: outW, height: outH, fps: config.fps, bitrateKbps: effectiveBitrate)
     }
 
     private func configureFrameRateLocked(device: AVCaptureDevice, fps: Int) {

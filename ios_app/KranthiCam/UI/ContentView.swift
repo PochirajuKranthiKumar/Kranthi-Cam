@@ -403,13 +403,15 @@ struct ContentView: View {
                         get: { capture.currentConfig.fps },
                         set: { newFps in
                             var cfg = capture.currentConfig
-                            cfg.fps = newFps
+                            cfg.fps = (cfg.width >= 3840 && newFps > 30) ? 30 : newFps
                             capture.applyConfig(cfg)
                         }
                     )) {
                         Text("24 FPS").tag(24)
                         Text("30 FPS").tag(30)
-                        Text("60 FPS").tag(60)
+                        if capture.currentConfig.width < 3840 {
+                            Text("60 FPS").tag(60)
+                        }
                     }
                     .pickerStyle(.segmented)
                 }
@@ -419,6 +421,9 @@ struct ContentView: View {
                             var cfg = capture.currentConfig
                             cfg.width = q.width
                             cfg.height = q.height
+                            if q.width >= 3840 && cfg.fps > 30 {
+                                cfg.fps = 30
+                            }
                             capture.applyConfig(cfg)
                             showQualitySheet = false
                         } label: {
