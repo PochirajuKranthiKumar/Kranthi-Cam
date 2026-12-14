@@ -7,7 +7,7 @@ import secrets
 import socket
 import threading
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 from zeroconf import ServiceInfo, Zeroconf
@@ -25,13 +25,12 @@ from kranthi_cam.protocol import (
 )
 
 
-
-
 def enumerate_pc_audio_inputs() -> List[Dict[str, Any]]:
     """Return list of audio input devices available on the Windows PC."""
     inputs: List[Dict[str, Any]] = []
     try:
         import sounddevice as sd
+
         devices = sd.query_devices()
         hostapis = sd.query_hostapis()
         seen = set()
@@ -65,6 +64,20 @@ def get_local_lan_ip() -> str:
         s.close()
 
 
+def _pick_highest_resolution(resolutions: List[Dict[str, Any]]) -> Tuple[int, int]:
+    best_w, best_h, best_area = 1920, 1080, 0
+    for item in resolutions or []:
+        try:
+            w = int(item.get("width", 0))
+            h = int(item.get("height", 0))
+            area = w * h
+            if w > 0 and h > 0 and area > best_area:
+                best_w, best_h, best_area = w, h, area
+        except Exception:
+            continue
+    return best_w, best_h
+
+
 @dataclass
 class MobileTelemetry:
     connected: bool = False
@@ -91,6 +104,12 @@ class KranthiNetworkServer:
         self.lan_ip = get_local_lan_ip()
         self.pairing_token = secrets.token_hex(8)
         self.telemetry = MobileTelemetry()
+
+        # False = Highest available resolution + max Wi-Fi quality (default on connect)
+        # True  = Basic quality + save mobile battery (when Optimization is enabled)
+        self.low_battery_mode: bool = False
+        self.highest_resolution: Tuple[int, int] = (1920, 1080)
+        self.camera_facing: str = "back"
 
         self._decoder = H264StreamDecoder()
         self._frame_lock = threading.Lock()
@@ -123,11 +142,60 @@ class KranthiNetworkServer:
     def stop(self) -> None:
         self._running = False
         self._unregister_mdns()
+        if self._audio_out_stream is not None:
+            try:
+                self._audio_out_stream.stop()
+                self._audio_out_stream.close()
+            except Exception:
+                pass
+            self._audio_out_stream = None
         if self._loop and self._loop.is_running():
             self._loop.call_soon_threadsafe(self._loop.stop)
 
     def set_audio_output_enabled(self, enabled: bool) -> None:
-        self._audio_enabled = enabled
+        self._audio_enabled = bool(enabled)
+
+    def set_low_battery_mode(self, enabled: bool) -> Dict[str, Any]:
+        """Switch between highest-resolution max Wi-Fi mode and basic battery-saver mode."""
+        self.low_battery_mode = bool(enabled)
+        cfg = self.build_stream_config()
+        if self.telemetry.connected:
+            self.send_control(cfg)
+            self.send_control({"type": "request_keyframe", "reason": "quality_mode_changed"})
+        return cfg
+
+    def set_camera_facing(self, facing: str) -> None:
+        if facing in ("front", "back"):
+            self.camera_facing = facing
+            if self.telemetry.connected:
+                self.send_control(self.build_stream_config())
+
+    def build_stream_config(self) -> Dict[str, Any]:
+        if self.low_battery_mode:
+            return {
+                "type": "stream_config",
+                "camera": self.camera_facing,
+                "resolution_mode": "basic_low_power",
+                "width": 640,
+                "height": 480,
+                "fps": 24,
+                "bitrate_kbps": 1800,
+                "low_battery_mode": True,
+                "pause_extra_processing": True,
+            }
+
+        hw, hh = self.highest_resolution
+        return {
+            "type": "stream_config",
+            "camera": self.camera_facing,
+            "resolution_mode": "highest_available",
+            "width": hw,
+            "height": hh,
+            "fps": 60,
+            "bitrate_kbps": 16000,
+            "low_battery_mode": False,
+            "pause_extra_processing": False,
+        }
 
     def _play_pcm_chunk(self, pcm_bytes: bytes) -> None:
         if not self._audio_enabled or not pcm_bytes:
@@ -136,6 +204,7 @@ class KranthiNetworkServer:
             self._latest_pcm = pcm_bytes
             try:
                 import sounddevice as sd
+
                 if self._audio_out_stream is None:
                     self._audio_out_stream = sd.RawOutputStream(
                         samplerate=48000,
@@ -212,7 +281,7 @@ class KranthiNetworkServer:
         peer_ip = peer[0] if peer else ""
         self._ctrl_writer = writer
         self.telemetry.connected = True
-        self.telemetry.transport = "Wired USB" if peer_ip in ("127.0.0.1", "::1") else "Local Wi-Fi"
+        self.telemetry.transport = "Local Wi-Fi" if peer_ip else "Wi-Fi"
 
         try:
             while self._running:
@@ -243,23 +312,18 @@ class KranthiNetworkServer:
             self.telemetry.battery = data.get("battery")
             self.telemetry.charging = data.get("charging")
             self.telemetry.thermal = data.get("thermal", "nominal")
+
+            # Always start on highest available resolution + max Wi-Fi unless user enabled optimization
+            self.highest_resolution = _pick_highest_resolution(self.telemetry.supported_resolutions)
+            self.low_battery_mode = False
+            self.send_control(self.build_stream_config())
             self.send_control({"type": "request_keyframe", "reason": "handshake_sync"})
-            self.send_control({"type": "pc_audio_inputs", "devices": enumerate_pc_audio_inputs()})
         elif mtype == "stream_state":
             self.telemetry.remote_streaming = bool(data.get("streaming", False))
         elif mtype == "telemetry":
             self.telemetry.battery = data.get("battery", self.telemetry.battery)
             self.telemetry.charging = data.get("charging", self.telemetry.charging)
             self.telemetry.thermal = data.get("thermal", self.telemetry.thermal)
-        elif mtype == "set_pc_audio_input":
-            dev_id = data.get("device_id")
-            try:
-                import sounddevice as sd
-                if dev_id is not None and int(dev_id) >= 0:
-                    cur_out = sd.default.device[1] if isinstance(sd.default.device, (list, tuple)) else None
-                    sd.default.device = (int(dev_id), cur_out)
-            except Exception:
-                pass
 
     async def _handle_media_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         sock = writer.get_extra_info("socket")
