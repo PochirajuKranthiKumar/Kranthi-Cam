@@ -1,266 +1,1041 @@
-"""Simplified Kranthi Cam Studio window (Tkinter)."""
+"""PyQt6 Modern Dark-Navy Studio Window for Kranthi Cam v3.3 (Native Windows 11 Camera)."""
 
 import io
-import json
-import tkinter as tk
-from tkinter import messagebox
-from typing import Optional
+from pathlib import Path
+import sys
+from typing import List, Tuple
 
 import cv2
-from PIL import Image, ImageTk
+import numpy as np
 import qrcode
+from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtGui import QIcon, QImage, QPixmap
+from PyQt6.QtWidgets import (
+    QApplication, QCheckBox, QComboBox, QFrame,
+    QHBoxLayout, QLabel, QMainWindow, QMessageBox,
+    QPushButton, QScrollArea, QSlider, QVBoxLayout, QWidget,
+)
 
-from kranthi_cam.network_server import KranthiNetworkServer
+from kranthi_cam.network_server import KranthiNetworkServer, enumerate_pc_audio_inputs
+
+
+def enumerate_system_audio_inputs():
+    items = [("System Default Audio Input Device", None)]
+    try:
+        import sounddevice as sd
+        devices = sd.query_devices()
+        hostapis = sd.query_hostapis()
+        seen = set()
+        for idx, d in enumerate(devices):
+            if int(d.get("max_input_channels", 0)) <= 0:
+                continue
+            api_idx = int(d.get("hostapi", 0))
+            api_name = str(hostapis[api_idx].get("name", "")) if 0 <= api_idx < len(hostapis) else ""
+            if "WDM-KS" in api_name:
+                continue
+            name = str(d.get("name", f"Input {idx}")).strip()
+            if name.lower() in seen:
+                continue
+            seen.add(name.lower())
+            items.append((name, idx))
+    except Exception:
+        pass
+    return items
+
 from kranthi_cam.video_pipeline import StudioConfig, VideoPipeline
 from kranthi_cam.virtual_camera import VirtualCameraAndRecorder
 
 
-class StudioWindow:
-    def __init__(self, root: tk.Tk) -> None:
-        self.root = root
-        self.root.title("Kranthi Cam Studio — Native Windows 11 Camera")
-        self.root.geometry("1220x740")
-        self.root.configure(bg="#0d1117")
+def get_bundled_resource_dir(subdir: str) -> str:
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent.parent))
+    target = base / subdir
+    return str(target) if target.exists() else ""
 
-        self.server = KranthiNetworkServer()
-        self.pipeline = VideoPipeline()
-        self.cfg = StudioConfig()
-        self.vcam = VirtualCameraAndRecorder()
 
-        self._paused = False
-        self._was_connected = False
-        self._vcam_started = False
-        self._latest_display_frame = None
-        self._preview_photo: Optional[ImageTk.PhotoImage] = None
-        self._qr_photo: Optional[ImageTk.PhotoImage] = None
+def enumerate_display_resolutions() -> List[Tuple[str, int, int]]:
+    """Collect display resolutions supported by connected display(s), sorted highest to lowest."""
+    res_set = set()
 
-        self._build_ui()
-        self._render_qr()
-
-        self.server.start()
-        self.root.protocol("WM_DELETE_WINDOW", self.on_exit)
-        self._poll_loop()
-
-    def _build_ui(self) -> None:
-        # Top bar
-        top_bar = tk.Frame(self.root, bg="#161b22", padx=12, pady=8)
-        top_bar.pack(fill=tk.X)
-
-        self.title_lbl = tk.Label(
-            top_bar,
-            text="Kranthi-Cam  |  Smartphone Webcam (Wi-Fi)",
-            bg="#161b22",
-            fg="#f0f6fc",
-            font=("Segoe UI", 12, "bold"),
-        )
-        self.title_lbl.pack(side=tk.LEFT)
-
-        self.status_badge = tk.Label(
-            top_bar,
-            text="Waiting for Smartphone (Wi-Fi / LAN)",
-            bg="#1f2937",
-            fg="#93c5fd",
-            padx=10,
-            pady=4,
-            font=("Segoe UI", 9, "bold"),
-        )
-        self.status_badge.pack(side=tk.RIGHT, padx=(6, 0))
-
-        self.mode_badge = tk.Label(
-            top_bar,
-            text="Max Wi-Fi Quality (Highest Res)",
-            bg="#14532d",
-            fg="#86efac",
-            padx=10,
-            pady=4,
-            font=("Segoe UI", 9, "bold"),
-        )
-        self.mode_badge.pack(side=tk.RIGHT)
-
-        # Main body: preview on left, simple controls on right
-        body = tk.Frame(self.root, bg="#0d1117", padx=10, pady=10)
-        body.pack(fill=tk.BOTH, expand=True)
-
-        self.preview_lbl = tk.Label(body, bg="#090c10")
-        self.preview_lbl.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-
-        sidebar = tk.Frame(body, bg="#161b22", width=310, padx=12, pady=12)
-        sidebar.pack(side=tk.RIGHT, fill=tk.Y, padx=(10, 0))
-        sidebar.pack_propagate(False)
-
-        # Connection info
-        tk.Label(sidebar, text="Connection Device", bg="#161b22", fg="#f0f6fc", font=("Segoe UI", 10, "bold")).pack(anchor="w")
-        self.device_lbl = tk.Label(sidebar, text="Device: No Device Connected", bg="#161b22", fg="#c9d1d9", font=("Segoe UI", 9))
-        self.device_lbl.pack(anchor="w", pady=(4, 2))
-        self.res_lbl = tk.Label(sidebar, text="Stream: Standby", bg="#161b22", fg="#8b949e", font=("Segoe UI", 9))
-        self.res_lbl.pack(anchor="w", pady=(0, 10))
-
-        # Camera switch
-        tk.Label(sidebar, text="Camera Switch", bg="#161b22", fg="#f0f6fc", font=("Segoe UI", 10, "bold")).pack(anchor="w")
-        cam_row = tk.Frame(sidebar, bg="#161b22")
-        cam_row.pack(fill=tk.X, pady=(6, 12))
-        tk.Button(cam_row, text="Front Camera", command=lambda: self._switch_camera("front"), bg="#21262d", fg="#f0f6fc", relief=tk.FLAT, pady=6).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 4))
-        tk.Button(cam_row, text="Rear Camera", command=lambda: self._switch_camera("back"), bg="#21262d", fg="#f0f6fc", relief=tk.FLAT, pady=6).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(4, 0))
-
-        # Battery / quality optimization toggle
-        tk.Label(sidebar, text="Mobile Battery & Quality", bg="#161b22", fg="#f0f6fc", font=("Segoe UI", 10, "bold")).pack(anchor="w")
-        self.opt_btn = tk.Button(
-            sidebar,
-            text="Optimize Battery (Basic Quality)",
-            command=self._toggle_optimization,
-            bg="#2563eb",
-            fg="#ffffff",
-            relief=tk.FLAT,
-            pady=8,
-            font=("Segoe UI", 9, "bold"),
-        )
-        self.opt_btn.pack(fill=tk.X, pady=(6, 4))
-        self.opt_hint = tk.Label(
-            sidebar,
-            text="Default: Highest resolution & max Wi-Fi.",
-            bg="#161b22",
-            fg="#8b949e",
-            font=("Segoe UI", 8),
-            wraplength=280,
-            justify=tk.LEFT,
-        )
-        self.opt_hint.pack(anchor="w", pady=(0, 12))
-
-        # Wi-Fi QR pairing
-        tk.Label(sidebar, text="Pair Smartphone (Wi-Fi / LAN)", bg="#161b22", fg="#f0f6fc", font=("Segoe UI", 10, "bold")).pack(anchor="w")
-        self.qr_lbl = tk.Label(sidebar, bg="#161b22")
-        self.qr_lbl.pack(pady=(6, 4))
-        tk.Label(
-            sidebar,
-            text=f"IP: {self.server.lan_ip}\nControl: {self.server.control_port} | Media: {self.server.media_port}",
-            bg="#161b22",
-            fg="#8b949e",
-            font=("Segoe UI", 8),
-            justify=tk.CENTER,
-        ).pack()
-
-        # Bottom action bar
-        bottom = tk.Frame(self.root, bg="#161b22", padx=12, pady=8)
-        bottom.pack(fill=tk.X)
-
-        tk.Button(bottom, text="Exit App", command=self.on_exit, bg="#dc2626", fg="#ffffff", relief=tk.FLAT, padx=12, pady=6).pack(side=tk.LEFT, padx=(0, 6))
-        self.rec_btn = tk.Button(bottom, text="Record MP4", command=self._toggle_record, bg="#21262d", fg="#f0f6fc", relief=tk.FLAT, padx=12, pady=6)
-        self.rec_btn.pack(side=tk.LEFT, padx=(0, 6))
-        tk.Button(bottom, text="Snapshot", command=self._take_snapshot, bg="#21262d", fg="#f0f6fc", relief=tk.FLAT, padx=12, pady=6).pack(side=tk.LEFT, padx=(0, 6))
-        self.pause_btn = tk.Button(bottom, text="Pause Stream", command=self._toggle_pause, bg="#21262d", fg="#f0f6fc", relief=tk.FLAT, padx=12, pady=6)
-        self.pause_btn.pack(side=tk.LEFT)
-        tk.Button(bottom, text="Full Screen", command=self._toggle_fullscreen, bg="#21262d", fg="#f0f6fc", relief=tk.FLAT, padx=12, pady=6).pack(side=tk.RIGHT)
-
-    def _render_qr(self) -> None:
+    app = QApplication.instance()
+    if app is not None:
         try:
-            payload = json.loads(self.server.qr_payload_json())
-            img = qrcode.make(json.dumps(payload, separators=(",", ":")))
-            img = img.resize((130, 130))
-            buf = io.BytesIO()
-            img.save(buf, format="PNG")
-            buf.seek(0)
-            pil_img = Image.open(buf)
-            self._qr_photo = ImageTk.PhotoImage(pil_img)
-            self.qr_lbl.configure(image=self._qr_photo)
+            for scr in app.screens():
+                geo = scr.geometry()
+                if geo.width() >= 320 and geo.height() >= 240:
+                    res_set.add((int(geo.width()), int(geo.height())))
+                phys = scr.physicalSize()
+                if phys.width() >= 320 and phys.height() >= 240:
+                    res_set.add((int(phys.width()), int(phys.height())))
         except Exception:
             pass
 
-    def _switch_camera(self, facing: str) -> None:
-        self.server.set_camera_facing(facing)
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            from ctypes import wintypes
 
-    def _toggle_optimization(self) -> None:
-        next_low_battery = not self.server.low_battery_mode
-        self.server.set_low_battery_mode(next_low_battery)
-        self.vcam.set_optimization_mode(next_low_battery)
-        self.cfg.apply_quality_mode(next_low_battery, highest_res=self.server.highest_resolution)
-        self._sync_mode_ui()
+            class DEVMODEW(ctypes.Structure):
+                _fields_ = [
+                    ("dmDeviceName", wintypes.WCHAR * 32),
+                    ("dmSpecVersion", wintypes.WORD),
+                    ("dmDriverVersion", wintypes.WORD),
+                    ("dmSize", wintypes.WORD),
+                    ("dmDriverExtra", wintypes.WORD),
+                    ("dmFields", wintypes.DWORD),
+                    ("dmPositionX", wintypes.LONG),
+                    ("dmPositionY", wintypes.LONG),
+                    ("dmDisplayOrientation", wintypes.DWORD),
+                    ("dmDisplayFixedOutput", wintypes.DWORD),
+                    ("dmColor", wintypes.SHORT),
+                    ("dmDuplex", wintypes.SHORT),
+                    ("dmYResolution", wintypes.SHORT),
+                    ("dmTTOption", wintypes.SHORT),
+                    ("dmCollate", wintypes.SHORT),
+                    ("dmFormName", wintypes.WCHAR * 32),
+                    ("dmLogPixels", wintypes.WORD),
+                    ("dmBitsPerPel", wintypes.DWORD),
+                    ("dmPelsWidth", wintypes.DWORD),
+                    ("dmPelsHeight", wintypes.DWORD),
+                    ("dmDisplayFlags", wintypes.DWORD),
+                    ("dmDisplayFrequency", wintypes.DWORD),
+                ]
 
-    def _sync_mode_ui(self) -> None:
-        if self.server.low_battery_mode:
-            self.mode_badge.configure(text="Battery Saver (Basic Quality)", bg="#78350f", fg="#fde68a")
-            self.opt_btn.configure(text="Restore Max Wi-Fi Quality", bg="#15803d")
-            self.opt_hint.configure(text="Basic quality (640x480 @ 24fps) active to save mobile battery.")
+            enum_display_settings = ctypes.windll.user32.EnumDisplaySettingsW
+            enum_display_settings.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(DEVMODEW)]
+            enum_display_settings.restype = wintypes.BOOL
+
+            mode = DEVMODEW()
+            mode.dmSize = ctypes.sizeof(DEVMODEW)
+            idx = 0
+            while enum_display_settings(None, idx, ctypes.byref(mode)):
+                mw, mh = int(mode.dmPelsWidth), int(mode.dmPelsHeight)
+                if 640 <= mw <= 7680 and 360 <= mh <= 4320:
+                    res_set.add((mw, mh))
+                idx += 1
+                if idx > 2048:
+                    break
+        except Exception:
+            pass
+
+    if not res_set:
+        res_set = {(1280, 720), (1920, 1080), (2560, 1440), (3840, 2160)}
+
+    sorted_res = sorted(res_set, key=lambda pair: (pair[0] * pair[1], pair[0]), reverse=True)
+    result: List[Tuple[str, int, int]] = []
+    for w, h in sorted_res:
+        tag = f"{w}×{h}"
+        if w == 3840 and h == 2160:
+            label = f"4K UHD ({tag})"
+        elif w == 3440 and h == 1440:
+            label = f"UWQHD ({tag})"
+        elif w == 2560 and h == 1440:
+            label = f"1440p QHD ({tag})"
+        elif w == 1920 and h == 1080:
+            label = f"1080p Full HD ({tag})"
+        elif w == 1280 and h == 720:
+            label = f"720p HD ({tag})"
         else:
-            self.mode_badge.configure(text="Max Wi-Fi Quality (Highest Res)", bg="#14532d", fg="#86efac")
-            self.opt_btn.configure(text="Optimize Battery (Basic Quality)", bg="#2563eb")
-            self.opt_hint.configure(text="Default: Highest resolution & max Wi-Fi.")
+            label = f"{h}p ({tag})"
+        result.append((label, w, h))
+    return result
 
-    def _toggle_record(self) -> None:
-        if self.vcam.recording:
-            self.vcam.stop_recording()
-            self.rec_btn.configure(text="Record MP4", bg="#21262d")
+
+STUDIO_QSS = """
+QMainWindow, QWidget {
+    background-color: #0A1124;
+    color: #E2E8F0;
+    font-family: 'Segoe UI';
+    font-size: 13px;
+}
+QFrame#Card {
+    background-color: #131D36;
+    border: 1px solid #24355C;
+    border-radius: 12px;
+}
+QFrame#DockBar {
+    background-color: #131D36;
+    border: 1px solid #24355C;
+    border-radius: 12px;
+}
+QPushButton#CollapseHeader {
+    background-color: transparent;
+    color: #FFFFFF;
+    border: none;
+    border-radius: 6px;
+    padding: 2px 4px;
+    font-size: 14px;
+    font-weight: 700;
+    text-align: left;
+}
+QPushButton#CollapseHeader:hover {
+    color: #FACC15;
+    background-color: #1A2746;
+}
+QLabel#SectionTitle {
+    color: #FFFFFF;
+    font-size: 14px;
+    font-weight: 700;
+    background: transparent;
+}
+QLabel#MutedLabel {
+    color: #94A3B8;
+    font-size: 12px;
+    background: transparent;
+}
+QLabel#ValueLabel {
+    color: #F8FAFC;
+    font-size: 12px;
+    font-weight: 600;
+    background: transparent;
+}
+QPushButton {
+    background-color: #1A2746;
+    color: #F8FAFC;
+    border: 1px solid #2D416E;
+    border-radius: 8px;
+    padding: 7px 12px;
+    font-weight: 600;
+}
+QPushButton:hover {
+    background-color: #23345C;
+    border-color: #3B82F6;
+}
+QPushButton:checked {
+    background-color: #2563EB;
+    border-color: #60A5FA;
+    color: #FFFFFF;
+}
+QPushButton#PrimaryBtn {
+    background-color: #2563EB;
+    border: 1px solid #3B82F6;
+    color: #FFFFFF;
+}
+QPushButton#PrimaryBtn:hover {
+    background-color: #1D4ED8;
+}
+QPushButton#DangerBtn {
+    background-color: #DC2626;
+    border: 1px solid #EF4444;
+    color: #FFFFFF;
+}
+QPushButton#DangerBtn:hover {
+    background-color: #B91C1C;
+}
+QComboBox, QLineEdit {
+    background-color: #0D162C;
+    color: #F8FAFC;
+    border: 1px solid #283A63;
+    border-radius: 8px;
+    padding: 6px 10px;
+}
+QComboBox:hover, QLineEdit:focus {
+    border-color: #3B82F6;
+}
+QComboBox::drop-down {
+    border: none;
+    width: 24px;
+}
+QCheckBox {
+    spacing: 8px;
+    background: transparent;
+    color: #E2E8F0;
+    font-weight: 500;
+}
+QCheckBox::indicator {
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    border: 1px solid #3B5284;
+    background: #0D162C;
+}
+QCheckBox::indicator:checked {
+    background: #2563EB;
+    border-color: #60A5FA;
+}
+QSlider::groove:horizontal {
+    height: 5px;
+    background: #1E2D52;
+    border-radius: 3px;
+}
+QSlider::sub-page:horizontal {
+    background: #3B82F6;
+    border-radius: 3px;
+}
+QSlider::handle:horizontal {
+    background: #FACC15;
+    border: 2px solid #0A1124;
+    width: 14px;
+    height: 14px;
+    margin: -5px 0;
+    border-radius: 7px;
+}
+QScrollArea {
+    background: transparent;
+    border: none;
+}
+QScrollBar:vertical {
+    background: #0A1124;
+    width: 8px;
+    margin: 0;
+}
+QScrollBar::handle:vertical {
+    background: #24355C;
+    border-radius: 4px;
+    min-height: 24px;
+}
+QStatusBar {
+    background-color: #080E1E;
+    color: #94A3B8;
+    border-top: 1px solid #1E2D52;
+    font-size: 12px;
+}
+"""
+
+
+class KranthiCamStudioWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Kranthi Cam Studio v4.9.3 — Native Windows 11 Camera")
+        self.resize(1380, 840)
+        self.setStyleSheet(STUDIO_QSS)
+
+        ico_file = Path(get_bundled_resource_dir("assets")) / "kranthi_cam.ico"
+        if ico_file.is_file():
+            self.setWindowIcon(QIcon(str(ico_file)))
+
+        self.cfg = StudioConfig()
+        self.cfg.source_type = "mobile"
+        self.server = KranthiNetworkServer()
+        self.pipeline = VideoPipeline()
+        self.output = VirtualCameraAndRecorder()
+        self._last_frame = None
+        self._torch_on = False
+        self._blackout_on = False
+        self._last_res_signature: List[Tuple[int, int]] = []
+        self._stream_busy = False
+        self._stream_paused = False
+        self._last_remote_stream_state = None
+        self._last_rot_click_ts = 0.0
+        self._rot_cooldown_remaining = 0
+        self._rot_cooldown_timer = QTimer(self)
+        self._rot_cooldown_timer.setInterval(1000)
+        self._rot_cooldown_timer.timeout.connect(self._on_rot_cooldown_tick)
+        self._last_lenses_sig: List[str] = []
+        self._last_mics_sig: List[str] = []
+        self._grade_sliders: List[Tuple[QSlider, QLabel, int]] = []
+
+        self._build_ui()
+        self.server.start()
+        self._render_qr()
+
+        self._frame_timer = QTimer(self)
+        self._frame_timer.timeout.connect(self._on_tick)
+        self._frame_timer.start(33)
+
+        self._hud_timer = QTimer(self)
+        self._hud_timer.timeout.connect(self._update_hud)
+        self._hud_timer.start(500)
+
+        QTimer.singleShot(300, self._try_auto_start_vcam)
+
+    # ------------------------------------------------------------------
+    # UI Construction
+    # ------------------------------------------------------------------
+    def _build_ui(self) -> None:
+        root = QWidget()
+        self.setCentralWidget(root)
+        outer = QVBoxLayout(root)
+        outer.setContentsMargins(16, 12, 16, 10)
+        outer.setSpacing(12)
+
+        # 1. TOP HEADER BAR
+        header = QHBoxLayout()
+        header.setSpacing(12)
+
+        brand_wrap = QWidget()
+        brand_wrap.setStyleSheet("background:transparent;")
+        brand_row = QHBoxLayout(brand_wrap)
+        brand_row.setContentsMargins(0, 0, 0, 0)
+        brand_row.setSpacing(10)
+
+        logo_file = Path(get_bundled_resource_dir("assets")) / "kranthi_cam_icon.png"
+        if logo_file.is_file():
+            logo_badge = QLabel()
+            logo_badge.setPixmap(
+                QPixmap(str(logo_file)).scaled(42, 42, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            )
+            logo_badge.setFixedSize(44, 44)
+            logo_badge.setStyleSheet("background:#131D36; border:1px solid #283A63; border-radius:22px; padding:2px;")
+            brand_row.addWidget(logo_badge)
+
+        brand_col = QVBoxLayout()
+        brand_col.setSpacing(0)
+        brand_title = QLabel(
+            "<span style='color:#FFFFFF;font-size:20px;font-weight:800;'>Kranthi-</span>"
+            "<span style='color:#FACC15;font-size:20px;font-weight:800;'>Cam</span>"
+        )
+        brand_title.setStyleSheet("background:transparent;")
+        brand_sub = QLabel("Smartphone Webcam")
+        brand_sub.setStyleSheet("color:#94A3B8;font-size:11px;background:transparent;")
+        brand_col.addWidget(brand_title)
+        brand_col.addWidget(brand_sub)
+        brand_row.addLayout(brand_col)
+
+        header.addWidget(brand_wrap)
+        header.addStretch(1)
+
+        self.conn_pill = QLabel("● Waiting for Smartphone (Wi-Fi / LAN)")
+        self.conn_pill.setStyleSheet(
+            "background:#131D36; border:1px solid #283A63; border-radius:16px;"
+            "padding:6px 14px; color:#93C5FD; font-weight:600;"
+        )
+        header.addWidget(self.conn_pill)
+
+        self.vcam_pill = QLabel("● Camera: Off")
+        self.vcam_pill.setStyleSheet(
+            "background:#131D36; border:1px solid #283A63; border-radius:16px;"
+            "padding:6px 14px; color:#94A3B8; font-weight:600;"
+        )
+        header.addWidget(self.vcam_pill)
+
+        outer.addLayout(header)
+
+        # 2. MAIN WORKSPACE (LEFT: PREVIEW + DOCK | RIGHT: STUDIO INSPECTOR)
+        workspace = QHBoxLayout()
+        workspace.setSpacing(14)
+
+        left_col = QVBoxLayout()
+        left_col.setSpacing(10)
+
+        self.preview = QLabel("Starting Kranthi Cam Studio...")
+        self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.preview.setMinimumSize(780, 460)
+        self.preview.setStyleSheet(
+            "background:#050914; border:1px solid #24355C; border-radius:14px;"
+        )
+        left_col.addWidget(self.preview, stretch=1)
+
+        dock = QFrame()
+        dock.setObjectName("DockBar")
+        dock_l = QHBoxLayout(dock)
+        dock_l.setContentsMargins(12, 10, 12, 10)
+        dock_l.setSpacing(10)
+
+        self.exit_btn = QPushButton("Exit App")
+        self.exit_btn.setObjectName("DangerBtn")
+        self.exit_btn.clicked.connect(self._exit_app_cleanly)
+        dock_l.addWidget(self.exit_btn)
+
+        self.rec_btn = QPushButton("● Record MP4")
+        self.rec_btn.clicked.connect(self._toggle_record)
+        dock_l.addWidget(self.rec_btn)
+
+        snap_btn = QPushButton("Snapshot")
+        snap_btn.clicked.connect(self._take_snap)
+        dock_l.addWidget(snap_btn)
+
+        self.pause_dock_btn = QPushButton("Pause Stream")
+        self.pause_dock_btn.setCheckable(True)
+        self.pause_dock_btn.toggled.connect(self._toggle_pause_stream)
+        dock_l.addWidget(self.pause_dock_btn)
+
+        grid_btn = QPushButton("Grid")
+        grid_btn.setCheckable(True)
+        grid_btn.toggled.connect(lambda v: setattr(self.cfg, "show_grid", v))
+        dock_l.addWidget(grid_btn)
+
+        self.rot_dock_btn = QPushButton("Rotate: 0°")
+        self.rot_dock_btn.clicked.connect(self._cycle_rotation)
+        dock_l.addWidget(self.rot_dock_btn)
+
+        dock_l.addStretch(1)
+
+        fs_btn = QPushButton("Full Screen")
+        fs_btn.clicked.connect(self._toggle_fullscreen)
+        dock_l.addWidget(fs_btn)
+
+        left_col.addWidget(dock)
+        workspace.addLayout(left_col, stretch=3)
+
+        # Right column: Scrollable Studio Inspector
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFixedWidth(410)
+        inspector = QWidget()
+        inspector.setStyleSheet("background: transparent;")
+        insp_l = QVBoxLayout(inspector)
+        insp_l.setContentsMargins(0, 0, 6, 0)
+        insp_l.setSpacing(10)
+
+        insp_l.addWidget(self._card_connection())
+        insp_l.addWidget(self._card_camera_controls())
+        insp_l.addWidget(self._card_color_grading())
+        insp_l.addWidget(self._card_pairing_qr())
+        insp_l.addStretch(1)
+
+        scroll.setWidget(inspector)
+        workspace.addWidget(scroll)
+        outer.addLayout(workspace, stretch=1)
+
+        self.statusBar().showMessage("Kranthi Cam Studio v4.9.3 • Ready")
+
+    def _make_card(self, title: str, collapsible: bool = False, expanded: bool = True) -> Tuple[QFrame, QVBoxLayout]:
+        card = QFrame()
+        card.setObjectName("Card")
+        outer = QVBoxLayout(card)
+        outer.setContentsMargins(14, 10, 14, 10)
+        outer.setSpacing(6)
+
+        body = QWidget()
+        body.setStyleSheet("background: transparent;")
+        body_lay = QVBoxLayout(body)
+        body_lay.setContentsMargins(0, 4, 0, 2)
+        body_lay.setSpacing(8)
+
+        if collapsible:
+            arrow = "▾ " if expanded else "▸ "
+            btn = QPushButton(f"{arrow}{title}")
+            btn.setObjectName("CollapseHeader")
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            body.setVisible(expanded)
+
+            def _toggle(_checked: bool = False, b: QWidget = body, hdr_btn: QPushButton = btn, lbl: str = title) -> None:
+                now_vis = not b.isVisible()
+                b.setVisible(now_vis)
+                hdr_btn.setText(f"{'▾ ' if now_vis else '▸ '}{lbl}")
+
+            btn.clicked.connect(_toggle)
+            outer.addWidget(btn)
         else:
-            path = self.vcam.start_recording(self.cfg.out_width, self.cfg.out_height, self.cfg.out_fps)
-            self.rec_btn.configure(text="Stop Recording", bg="#b91c1c")
-            messagebox.showinfo("Recording Started", f"Saving to:\n{path}")
+            hdr = QLabel(title)
+            hdr.setObjectName("SectionTitle")
+            outer.addWidget(hdr)
 
-    def _take_snapshot(self) -> None:
-        if self._latest_display_frame is not None:
-            path = self.vcam.save_snapshot(self._latest_display_frame)
-            messagebox.showinfo("Snapshot Saved", f"Saved to:\n{path}")
+        outer.addWidget(body)
+        return card, body_lay
 
-    def _toggle_pause(self) -> None:
-        self._paused = not self._paused
-        self.pause_btn.configure(text="Resume Stream" if self._paused else "Pause Stream")
+    def _kv_row(self, parent_layout: QVBoxLayout, key: str, default_val: str) -> QLabel:
+        row = QHBoxLayout()
+        k_lbl = QLabel(key)
+        k_lbl.setObjectName("MutedLabel")
+        v_lbl = QLabel(default_val)
+        v_lbl.setObjectName("ValueLabel")
+        v_lbl.setAlignment(Qt.AlignmentFlag.AlignRight)
+        row.addWidget(k_lbl)
+        row.addStretch(1)
+        row.addWidget(v_lbl)
+        parent_layout.addLayout(row)
+        return v_lbl
+
+    def _card_connection(self) -> QFrame:
+        card, l = self._make_card("Connection & Device", collapsible=True, expanded=True)
+        self.dev_val = self._kv_row(l, "Device:", "No Device Connected")
+        self.stat_val = self._kv_row(l, "Stream:", "Standby")
+        self.drv_val = self._kv_row(l, "Driver:", "Win11 Media Foundation")
+
+        self.src_combo = QComboBox()
+        self.src_combo.addItem("Source: Mobile App (Android / iOS)", "mobile")
+        self.src_combo.setEnabled(False)
+        l.addWidget(self.src_combo)
+
+        self.phone_res_combo = QComboBox()
+        self.phone_res_combo.addItem("Phone Quality: Waiting for phone...", None)
+        self.phone_res_combo.activated.connect(self._on_phone_res_selected)
+        l.addWidget(self.phone_res_combo)
+
+        self.res_combo = QComboBox()
+        display_modes = enumerate_display_resolutions()
+        default_idx = 0
+        for idx, (label, w, h) in enumerate(display_modes):
+            self.res_combo.addItem(f"PC Output: {label}", (w, h))
+            if (w, h) == (1280, 720):
+                default_idx = idx
+        self.res_combo.setCurrentIndex(default_idx)
+        init_w, init_h = self.res_combo.currentData()
+        self.cfg.out_width = init_w
+        self.cfg.out_height = init_h
+        self.res_combo.currentIndexChanged.connect(self._on_output_res_change)
+        l.addWidget(self.res_combo)
+        return card
+
+    def _card_camera_controls(self) -> QFrame:
+        card, l = self._make_card("Smartphone Camera Controls", collapsible=True, expanded=False)
+        cam_lbl = QLabel("Mobile Camera:")
+        cam_lbl.setObjectName("MutedLabel")
+        l.addWidget(cam_lbl)
+        self.phone_cam_combo = QComboBox()
+        self.phone_cam_combo.addItem("Main Rear Cam (0)", "0")
+        self.phone_cam_combo.addItem("Front Camera (1)", "1")
+        self.phone_cam_combo.activated.connect(self._on_phone_cam_selected)
+        l.addWidget(self.phone_cam_combo)
+
+        mic_lbl = QLabel("System Default Audio Input Device:")
+        mic_lbl.setObjectName("MutedLabel")
+        l.addWidget(mic_lbl)
+        self.sys_audio_in_combo = QComboBox()
+        for dev_label, dev_idx in enumerate_system_audio_inputs():
+            self.sys_audio_in_combo.addItem(dev_label, dev_idx)
+        self.sys_audio_in_combo.activated.connect(self._on_sys_audio_input_selected)
+        l.addWidget(self.sys_audio_in_combo)
+
+        self.pc_mic_audio_cb = QCheckBox("Play Phone Mic Audio on PC")
+        self.pc_mic_audio_cb.setChecked(True)
+        self.pc_mic_audio_cb.toggled.connect(lambda v: (self.server.set_audio_output_enabled(v), self._send_cam_cfg({"mic_enabled": v})))
+        l.addWidget(self.pc_mic_audio_cb)
+
+        row2 = QHBoxLayout()
+        torch_btn = QPushButton("Flash / Torch")
+        torch_btn.clicked.connect(self._toggle_torch)
+        self.rot_ctrl_btn = QPushButton("Rotate Camera (90°)")
+        self.rot_ctrl_btn.clicked.connect(self._cycle_rotation)
+        row2.addWidget(torch_btn)
+        row2.addWidget(self.rot_ctrl_btn)
+        l.addLayout(row2)
+
+        self._slider(l, "Digital Zoom (%)", 100, 300, 100, lambda v: setattr(self.cfg, "zoom", v / 100.0))
+        self._slider(l, "Manual ISO", 50, 3200, 200, lambda v: self._send_cam_cfg({"ae_mode": "manual", "iso": v}))
+        self._slider(l, "White Balance (K)", 2500, 8500, 5500, lambda v: self._send_cam_cfg({"wb_mode": "manual", "wb_kelvin": v}))
+
+        row3 = QHBoxLayout()
+        m_cb = QCheckBox("Mirror")
+        m_cb.toggled.connect(lambda v: setattr(self.cfg, "mirror_h", v))
+        ae_auto = QPushButton("Reset Auto")
+        ae_auto.clicked.connect(lambda: self._send_cam_cfg({"ae_mode": "auto", "focus_mode": "auto", "wb_mode": "auto"}))
+        row3.addWidget(m_cb)
+        row3.addStretch(1)
+        row3.addWidget(ae_auto)
+        l.addLayout(row3)
+        return card
+
+    def _card_color_grading(self) -> QFrame:
+        card, l = self._make_card("Color Grading & 3D LUT", collapsible=True, expanded=False)
+        self._grade_sliders.clear()
+
+        s_bright, l_bright = self._slider(l, "Brightness", -80, 80, 0, lambda v: setattr(self.cfg, "brightness", float(v)))
+        s_cont, l_cont = self._slider(l, "Contrast (%)", 50, 200, 100, lambda v: setattr(self.cfg, "contrast", v / 100.0))
+        s_sat, l_sat = self._slider(l, "Saturation (%)", 0, 200, 100, lambda v: setattr(self.cfg, "saturation", v / 100.0))
+        s_temp, l_temp = self._slider(l, "Temperature", -50, 50, 0, lambda v: setattr(self.cfg, "temperature", float(v)))
+        s_sharp, l_sharp = self._slider(l, "Sharpen (%)", 0, 100, 0, lambda v: setattr(self.cfg, "sharpen", v / 100.0))
+        s_lut, l_lut = self._slider(l, "LUT Intensity (%)", 0, 100, 80, lambda v: setattr(self.cfg, "lut_intensity", v / 100.0))
+
+        self._grade_sliders = [
+            (s_bright, l_bright, 0),
+            (s_cont, l_cont, 100),
+            (s_sat, l_sat, 100),
+            (s_temp, l_temp, 0),
+            (s_sharp, l_sharp, 0),
+            (s_lut, l_lut, 80),
+        ]
+
+        reset_btn = QPushButton("Restore Default")
+        reset_btn.clicked.connect(self._restore_default_grading)
+        l.addWidget(reset_btn)
+        return card
+
+    def _restore_default_grading(self) -> None:
+        self.cfg.brightness = 0.0
+        self.cfg.contrast = 1.0
+        self.cfg.saturation = 1.0
+        self.cfg.temperature = 0.0
+        self.cfg.sharpen = 0.0
+        self.cfg.lut_intensity = 0.8
+        for sl, val_lbl, default_val in self._grade_sliders:
+            sl.blockSignals(True)
+            sl.setValue(default_val)
+            val_lbl.setText(str(default_val))
+            sl.blockSignals(False)
+        self.statusBar().showMessage("Color grading & LUT intensity restored to default", 2500)
+
+    def _card_pairing_qr(self) -> QFrame:
+        card, l = self._make_card("Pair Smartphone (Wi-Fi / LAN)", collapsible=True, expanded=True)
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        self.qr_lbl = QLabel()
+        self.qr_lbl.setFixedSize(184, 184)
+        self.qr_lbl.setStyleSheet("background:#FFFFFF; border:2px solid #3B82F6; border-radius:10px; padding:6px;")
+        self.qr_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        row.addWidget(self.qr_lbl)
+
+        info_col = QVBoxLayout()
+        info_col.setSpacing(6)
+        self.ip_lbl = QLabel(
+            f"PC LAN IP:\n{self.server.lan_ip}\n\n"
+            "Control Port: 8443\n"
+            "Media Port: 8444"
+        )
+        self.ip_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.ip_lbl.setStyleSheet("color:#93C5FD; font-family:Consolas; font-size:12px; background:transparent;")
+        info_col.addWidget(self.ip_lbl)
+        info_col.addStretch(1)
+        row.addLayout(info_col, stretch=1)
+        l.addLayout(row)
+
+        self.pair_hint_lbl = QLabel("Point Kranthi Cam on your phone at the QR code over the same Wi-Fi network for instant pairing.")
+        self.pair_hint_lbl.setObjectName("MutedLabel")
+        self.pair_hint_lbl.setWordWrap(True)
+        l.addWidget(self.pair_hint_lbl)
+        return card
+
+    def _slider(self, layout: QVBoxLayout, label: str, mn: int, mx: int, init: int, cb) -> Tuple[QSlider, QLabel]:
+        row = QHBoxLayout()
+        lbl = QLabel(label)
+        lbl.setObjectName("MutedLabel")
+        val = QLabel(str(init))
+        val.setObjectName("ValueLabel")
+        row.addWidget(lbl)
+        row.addStretch(1)
+        row.addWidget(val)
+        layout.addLayout(row)
+        sl = QSlider(Qt.Orientation.Horizontal)
+        sl.setRange(mn, mx)
+        sl.setValue(init)
+        sl.valueChanged.connect(lambda v: (val.setText(str(v)), cb(v)))
+        layout.addWidget(sl)
+        return sl, val
+
+    # ------------------------------------------------------------------
+    # Actions & Live Telemetry
+    # ------------------------------------------------------------------
+    def _render_qr(self) -> None:
+        qr = qrcode.QRCode(border=1, box_size=4)
+        qr.add_data(self.server.qr_payload_json())
+        qr.make(fit=True)
+        buf = io.BytesIO()
+        qr.make_image(fill_color="black", back_color="white").convert("RGB").save(buf, format="PNG")
+        qimg = QImage.fromData(buf.getvalue(), "PNG")
+        self.qr_lbl.setPixmap(QPixmap.fromImage(qimg).scaled(172, 172, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.FastTransformation))
+
+    def _toggle_pause_stream(self, paused: bool) -> None:
+        self._stream_paused = bool(paused)
+        if self._stream_paused:
+            self.pause_dock_btn.setText("Resume Stream")
+            self.vcam_pill.setText("● Stream: Paused")
+            self.vcam_pill.setStyleSheet(
+                "background:#2E230F; border:1px solid #FACC15; border-radius:16px;"
+                "padding:6px 14px; color:#FDE047; font-weight:700;"
+            )
+            self.stat_val.setText("Paused")
+            self.statusBar().showMessage("Streaming paused temporarily (holding last frame)", 3000)
+        else:
+            self.pause_dock_btn.setText("Pause Stream")
+            self._sync_vcam_ui(self.output.stream_active, "Live")
+            self.statusBar().showMessage("Streaming resumed", 2500)
+
+    def _exit_app_cleanly(self) -> None:
+        try:
+            self._frame_timer.stop()
+            self._hud_timer.stop()
+        except Exception:
+            pass
+        try:
+            self.output.shutdown()
+        except Exception:
+            pass
+        try:
+            self.server.stop()
+        except Exception:
+            pass
+        self.close()
+        app = QApplication.instance()
+        if app is not None:
+            app.quit()
 
     def _toggle_fullscreen(self) -> None:
-        is_fs = bool(self.root.attributes("-fullscreen"))
-        self.root.attributes("-fullscreen", not is_fs)
-
-    def _poll_loop(self) -> None:
-        tel = self.server.telemetry
-
-        if tel.connected and not self._was_connected:
-            self._was_connected = True
-            # Always default to highest available resolution + max Wi-Fi on connect
-            self.server.set_low_battery_mode(False)
-            self.vcam.set_optimization_mode(False)
-            self.cfg.apply_quality_mode(False, highest_res=self.server.highest_resolution)
-            self._sync_mode_ui()
-            if not self._vcam_started:
-                self.vcam.start_vcam(self.cfg.out_width, self.cfg.out_height, self.cfg.out_fps)
-                self._vcam_started = True
-        elif not tel.connected and self._was_connected:
-            self._was_connected = False
-
-        if tel.connected:
-            self.status_badge.configure(text="Stream: Live", bg="#14532d", fg="#86efac")
-            self.device_lbl.configure(text=f"Device: {tel.device_name} ({tel.transport})")
-            res_txt = f"{tel.width}x{tel.height} @ {tel.fps:.1f} fps" if tel.width and tel.height else "Connected"
-            self.res_lbl.configure(text=f"Stream: {res_txt}")
+        if self.isFullScreen():
+            self.showNormal()
         else:
-            self.status_badge.configure(text="Waiting for Smartphone (Wi-Fi / LAN)", bg="#1f2937", fg="#93c5fd")
-            self.device_lbl.configure(text="Device: No Device Connected")
-            self.res_lbl.configure(text="Stream: Standby")
+            self.showFullScreen()
 
-        raw_frame = None if self._paused else self.server.get_latest_frame()
-        processed = self.pipeline.process(raw_frame, self.cfg)
-        self._latest_display_frame = processed
+    def _send_cam_cfg(self, patch: dict) -> None:
+        msg = {"type": "set_camera_config"}
+        msg.update(patch)
+        self.server.send_control(msg)
 
-        if raw_frame is not None and not self._paused and self._vcam_started:
-            self.vcam.dispatch_frame(processed)
+    def _on_phone_cam_selected(self, idx: int) -> None:
+        lens_id = self.phone_cam_combo.itemData(idx)
+        if lens_id is not None:
+            self._send_cam_cfg({"lens_id": str(lens_id)})
 
-        self._update_preview_label(processed)
-        self.root.after(16, self._poll_loop)
+    def _on_sys_audio_input_selected(self, idx: int) -> None:
+        dev_label = self.sys_audio_in_combo.currentText()
+        data = self.sys_audio_in_combo.itemData(idx)
+        if isinstance(data, tuple) and len(data) == 2:
+            kind, dev_id = data
+            if kind == "mobile":
+                self._send_cam_cfg({"mic_id": int(dev_id), "mic_enabled": True})
+            elif kind == "pc":
+                try:
+                    import sounddevice as sd
+                    if int(dev_id) >= 0:
+                        cur_out = sd.default.device[1] if isinstance(sd.default.device, (list, tuple)) else None
+                        sd.default.device = (int(dev_id), cur_out)
+                except Exception:
+                    pass
+        elif data is not None:
+            try:
+                import sounddevice as sd
+                cur_out = sd.default.device[1] if isinstance(sd.default.device, (list, tuple)) else None
+                sd.default.device = (int(data), cur_out)
+            except Exception:
+                pass
+        self.statusBar().showMessage(f"Audio input set to: {dev_label}", 3000)
 
-    def _update_preview_label(self, frame_bgr) -> None:
-        w = max(self.preview_lbl.winfo_width(), 320)
-        h = max(self.preview_lbl.winfo_height(), 240)
-        resized = cv2.resize(frame_bgr, (w, h), interpolation=cv2.INTER_AREA)
-        rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB)
-        pil_img = Image.fromarray(rgb)
-        self._preview_photo = ImageTk.PhotoImage(pil_img)
-        self.preview_lbl.configure(image=self._preview_photo)
+    def _on_phone_res_selected(self, idx: int) -> None:
+        data = self.phone_res_combo.itemData(idx)
+        if data and isinstance(data, tuple):
+            w, h = data
+            self._send_cam_cfg({"width": w, "height": h})
+            self.statusBar().showMessage(f"Requested smartphone video quality: {w}×{h}", 3000)
 
-    def on_exit(self) -> None:
+    def _set_rotate_buttons_enabled(self, enabled: bool, remaining_sec: int = 0) -> None:
+        cur_rot = int(getattr(self.cfg, "rotation", 0)) % 360
+        if hasattr(self, "rot_dock_btn"):
+            self.rot_dock_btn.setEnabled(enabled)
+            if enabled:
+                self.rot_dock_btn.setText(f"Rotate: {cur_rot}°")
+            else:
+                self.rot_dock_btn.setText(f"Rotate: {cur_rot}° ({remaining_sec}s)")
+        if hasattr(self, "rot_ctrl_btn"):
+            self.rot_ctrl_btn.setEnabled(enabled)
+            if enabled:
+                self.rot_ctrl_btn.setText("Rotate Camera (90°)")
+            else:
+                self.rot_ctrl_btn.setText(f"Wait {remaining_sec}s...")
+
+    def _on_rot_cooldown_tick(self) -> None:
+        if self._rot_cooldown_remaining > 1:
+            self._rot_cooldown_remaining -= 1
+            self._set_rotate_buttons_enabled(False, self._rot_cooldown_remaining)
+        else:
+            self._rot_cooldown_remaining = 0
+            self._rot_cooldown_timer.stop()
+            self._set_rotate_buttons_enabled(True, 0)
+            self.statusBar().showMessage("Rotate button ready", 2000)
+
+    def _cycle_rotation(self) -> None:
+        import time
+        now = time.monotonic()
+        if self._rot_cooldown_remaining > 0 or (now - self._last_rot_click_ts) < 20.0:
+            rem = max(1, int(round(20.0 - (now - self._last_rot_click_ts))))
+            self.statusBar().showMessage(f"Please wait {rem}s before rotating again", 2000)
+            return
+        self._last_rot_click_ts = now
+        cur_rot = int(getattr(self.cfg, "rotation", 0))
+        next_rot = ((cur_rot // 90) * 90 + 90) % 360
+        self.cfg.rotation = next_rot
+        self._rot_cooldown_remaining = 20
+        self._set_rotate_buttons_enabled(False, 20)
+        self._rot_cooldown_timer.start()
         try:
-            self.vcam.shutdown()
+            self._send_cam_cfg({"rotation_deg": next_rot, "rotation": next_rot})
+        except Exception:
+            pass
+        self.statusBar().showMessage(f"Camera rotated to {next_rot}° (Rotate locked for 20s)", 3000)
+
+    def _toggle_torch(self) -> None:
+        self._torch_on = not self._torch_on
+        self._send_cam_cfg({"torch": self._torch_on})
+
+    def _toggle_blackout(self) -> None:
+        self._blackout_on = not self._blackout_on
+        self._send_cam_cfg({"blackout": self._blackout_on})
+
+    def _on_output_res_change(self) -> None:
+        data = self.res_combo.currentData()
+        if data and isinstance(data, tuple):
+            w, h = data
+            self.cfg.out_width = int(w)
+            self.cfg.out_height = int(h)
+
+    def _try_auto_start_vcam(self) -> None:
+        ok, msg = self.output.start_vcam(self.cfg.out_width, self.cfg.out_height, self.cfg.out_fps)
+        self._sync_vcam_ui(ok, msg)
+
+    def _sync_vcam_ui(self, active: bool, msg: str = "") -> None:
+        if self._stream_paused:
+            self.vcam_pill.setText("● Stream: Paused")
+            self.vcam_pill.setStyleSheet(
+                "background:#2E230F; border:1px solid #FACC15; border-radius:16px;"
+                "padding:6px 14px; color:#FDE047; font-weight:700;"
+            )
+            return
+        if active:
+            self.vcam_pill.setText("● Stream: Live")
+            self.vcam_pill.setStyleSheet(
+                "background:#0F2E22; border:1px solid #22C55E; border-radius:16px;"
+                "padding:6px 14px; color:#86EFAC; font-weight:700;"
+            )
+            self.drv_val.setText(self.output.active_backend_label or "Live")
+        else:
+            self.vcam_pill.setText("● Stream: Standby")
+            self.vcam_pill.setStyleSheet(
+                "background:#131D36; border:1px solid #283A63; border-radius:16px;"
+                "padding:6px 14px; color:#94A3B8; font-weight:600;"
+            )
+            self.drv_val.setText("Standby")
+
+    def _toggle_vcam(self) -> None:
+        if self._stream_busy:
+            return
+        self._stream_busy = True
+        try:
+            if self.output.stream_active:
+                self.output.stop_vcam()
+                self._sync_vcam_ui(False, "Stopped")
+                self.statusBar().showMessage("Stream stopped", 2500)
+            else:
+                ok, msg = self.output.start_vcam(self.cfg.out_width, self.cfg.out_height, self.cfg.out_fps)
+                self._sync_vcam_ui(ok, msg)
+                self.statusBar().showMessage("Stream started", 2500)
         finally:
-            self.server.stop()
-            self.root.destroy()
+            self._stream_busy = False
+        self._stream_paused = False
+        self._last_remote_stream_state = None
+        self._last_rot_click_ts = 0.0
+        self._rot_cooldown_remaining = 0
+        self._rot_cooldown_timer = QTimer(self)
+        self._rot_cooldown_timer.setInterval(1000)
+        self._rot_cooldown_timer.timeout.connect(self._on_rot_cooldown_tick)
+
+    def _toggle_record(self) -> None:
+        if self.output.recording:
+            self.output.stop_recording()
+            self.rec_btn.setText("● Record MP4")
+            self.rec_btn.setObjectName("")
+        else:
+            self.output.start_recording(self.cfg.out_width, self.cfg.out_height, self.cfg.out_fps)
+            self.rec_btn.setText("■ Stop Recording")
+            self.rec_btn.setObjectName("DangerBtn")
+        self.rec_btn.style().unpolish(self.rec_btn)
+        self.rec_btn.style().polish(self.rec_btn)
+
+    def _take_snap(self) -> None:
+        if self._last_frame is not None:
+            p = self.output.save_snapshot(self._last_frame)
+            self.statusBar().showMessage(f"Snapshot saved: {p}", 3500)
+
+    def _on_tick(self) -> None:
+        try:
+            t = self.server.telemetry
+            if t.connected and not self.output.stream_active and self._last_remote_stream_state is None:
+                ok, msg = self.output.start_vcam(self.cfg.out_width, self.cfg.out_height, self.cfg.out_fps)
+                self._sync_vcam_ui(ok, msg)
+
+            if self._stream_paused:
+                if self._last_frame is not None:
+                    self.output.dispatch_frame(self._last_frame)
+                return
+
+            raw = self.server.get_latest_frame() if self.output.stream_active else None
+            try:
+                processed = self.pipeline.process(raw, self.cfg)
+            except Exception:
+                processed = self.pipeline.process(None, self.cfg)
+
+            if processed is None or processed.size == 0:
+                self.preview.setText("Waiting for camera frames...")
+                return
+
+            self._last_frame = processed
+            self.output.dispatch_frame(processed)
+
+            rgb = np.ascontiguousarray(cv2.cvtColor(processed, cv2.COLOR_BGR2RGB))
+            h, w, ch = rgb.shape
+            qimg = QImage(rgb.data, w, h, ch * w, QImage.Format.Format_RGB888).copy()
+            self.preview.setPixmap(
+                QPixmap.fromImage(qimg).scaled(
+                    self.preview.size(),
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+            )
+        except Exception as exc:
+            self.preview.setText(f"Stream preview error: {exc}")
+
+    def _update_hud(self) -> None:
+        t = self.server.telemetry
+        if t.connected:
+            bat = f" · 🔋 {t.battery}%" if t.battery is not None else ""
+            self.conn_pill.setText(f"● Connected — {t.device_name} (Wi-Fi / LAN){bat}")
+            self.conn_pill.setStyleSheet(
+                "background:#0F2E22; border:1px solid #22C55E; border-radius:16px;"
+                "padding:6px 14px; color:#86EFAC; font-weight:600;"
+            )
+            self.dev_val.setText(t.device_name)
+            if t.remote_streaming is not None and t.remote_streaming != self._last_remote_stream_state:
+                self._last_remote_stream_state = t.remote_streaming
+                if t.remote_streaming and not self.output.stream_active:
+                    ok, msg = self.output.start_vcam(self.cfg.out_width, self.cfg.out_height, self.cfg.out_fps)
+                    self._sync_vcam_ui(ok, msg)
+                elif (not t.remote_streaming) and self.output.stream_active:
+                    self.output.stop_vcam()
+                    self._sync_vcam_ui(False, "Stopped")
+            lens_sig = [str(x.get("id", "")) for x in t.lenses if isinstance(x, dict)]
+            if lens_sig and lens_sig != self._last_lenses_sig:
+                self._last_lenses_sig = lens_sig
+                self.phone_cam_combo.blockSignals(True)
+                self.phone_cam_combo.clear()
+                for x in t.lenses:
+                    lid = str(x.get("id", "0"))
+                    lname = str(x.get("name", f"Camera {lid}"))
+                    self.phone_cam_combo.addItem(lname, lid)
+                self.phone_cam_combo.blockSignals(False)
+
+
+            mic_sig = [str(m.get("id", "")) for m in t.microphones if isinstance(m, dict)]
+            if mic_sig and mic_sig != self._last_mics_sig:
+                self._last_mics_sig = mic_sig
+                self.sys_audio_in_combo.blockSignals(True)
+                self.sys_audio_in_combo.clear()
+                for m in t.microphones:
+                    mid = int(m.get("id", 0))
+                    mname = str(m.get("name", f"Mobile Mic {mid}"))
+                    self.sys_audio_in_combo.addItem(f"[Mobile] {mname}", ("mobile", mid))
+                for pdev in enumerate_pc_audio_inputs():
+                    self.sys_audio_in_combo.addItem(f"[Windows PC] {pdev['name']}", ("pc", int(pdev["id"])))
+                self.sys_audio_in_combo.blockSignals(False)
+            self.stat_val.setText("Paused" if self._stream_paused else f"{t.width}×{t.height} @ {t.fps:.1f} FPS")
+            self.statusBar().showMessage(
+                f"Kranthi Cam Studio v4.9.3 • {t.device_name} (Wi-Fi / LAN) • {t.width}×{t.height} @ {t.fps:.1f}fps • Output {self.cfg.out_width}×{self.cfg.out_height}"
+            )
+            sig = [(int(r.get("width", 0)), int(r.get("height", 0))) for r in t.supported_resolutions]
+            if sig and sig != self._last_res_signature:
+                self._last_res_signature = sig
+                self.phone_res_combo.blockSignals(True)
+                self.phone_res_combo.clear()
+                for r in t.supported_resolutions:
+                    w, h = int(r.get("width", 0)), int(r.get("height", 0))
+                    lbl = r.get("label", f"{w}×{h}")
+                    self.phone_res_combo.addItem(f"Phone: {lbl}", (w, h))
+                self.phone_res_combo.blockSignals(False)
+        else:
+            self.conn_pill.setText("● Waiting for Smartphone (Wi-Fi / LAN)")
+            self.conn_pill.setStyleSheet(
+                "background:#131D36; border:1px solid #283A63; border-radius:16px;"
+                "padding:6px 14px; color:#93C5FD; font-weight:600;"
+            )
+            self.dev_val.setText("No Device Connected")
+            self.stat_val.setText("Standby")
+
+    def closeEvent(self, event) -> None:
+        self._frame_timer.stop()
+        self._hud_timer.stop()
+        self.output.shutdown()
+        self.server.stop()
+        super().closeEvent(event)
 
 
 def launch() -> None:
-    root = tk.Tk()
-    StudioWindow(root)
-    root.mainloop()
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("KranthiCam.Studio.2")
+        except Exception:
+            pass
+    app = QApplication(sys.argv)
+    ico_file = Path(get_bundled_resource_dir("assets")) / "kranthi_cam.ico"
+    if ico_file.is_file():
+        app.setWindowIcon(QIcon(str(ico_file)))
+    win = KranthiCamStudioWindow()
+    win.show()
+    sys.exit(app.exec())

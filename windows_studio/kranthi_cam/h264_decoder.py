@@ -16,17 +16,16 @@ _AV_DECODE_ERRORS = tuple(
 
 
 class H264StreamDecoder:
-    def __init__(self, low_battery_mode: bool = False):
-        self.low_battery_mode = bool(low_battery_mode)
+    def __init__(self):
         self._sps_pps: Optional[bytes] = None
         self._synced: bool = False
-        self._codec_ctx = self._create_ctx(self.low_battery_mode)
+        self._codec_ctx = self._create_ctx()
 
     @staticmethod
-    def _create_ctx(low_battery_mode: bool = False):
+    def _create_ctx():
         ctx = av.CodecContext.create("h264", "r")
         ctx.thread_type = "SLICE"
-        ctx.thread_count = 2 if low_battery_mode else 4
+        ctx.thread_count = 4
         try:
             flags_enum = av.codec.context.Flags
             low_delay = getattr(flags_enum, "low_delay", getattr(flags_enum, "LOW_DELAY", 0x80000))
@@ -39,27 +38,10 @@ class H264StreamDecoder:
             ctx.flags2 |= int(fast_flag)
         except Exception:
             pass
-        if low_battery_mode:
-            try:
-                skip_enum = getattr(av.codec.context, "SkipFrame", None)
-                if skip_enum is not None:
-                    ctx.skip_frame = getattr(skip_enum, "NONKEY", ctx.skip_frame)
-            except Exception:
-                pass
         return ctx
 
-    def set_low_battery_mode(self, enabled: bool) -> None:
-        enabled = bool(enabled)
-        if enabled == self.low_battery_mode:
-            return
-        self.low_battery_mode = enabled
-        self._codec_ctx = self._create_ctx(self.low_battery_mode)
-        self._synced = False
-        if self._sps_pps:
-            self._feed_bytes(self._sps_pps)
-
     def reset(self) -> None:
-        self._codec_ctx = self._create_ctx(self.low_battery_mode)
+        self._codec_ctx = self._create_ctx()
         self._synced = False
 
     def decode_nal(self, payload: bytes, is_config: bool = False, is_keyframe: bool = False) -> Optional[np.ndarray]:

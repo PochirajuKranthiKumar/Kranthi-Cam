@@ -36,9 +36,6 @@ SHM_HDR_SIZE = struct.calcsize(SHM_HDR_FMT)
 SHM_MAX_NV12 = (SHM_MAX_W * SHM_MAX_H * 3) // 2
 SHM_TOTAL_BYTES = SHM_HDR_SIZE + SHM_MAX_NV12
 
-BASIC_QUALITY_SIZE: Tuple[int, int] = (640, 480)
-BASIC_QUALITY_FPS: int = 24
-
 
 def is_windows_11_or_newer() -> bool:
     if sys.platform != "win32":
@@ -110,17 +107,14 @@ class FileBackedSharedFrameWriter:
             self.close()
             return False
 
-    def publish_bgr(self, frame_bgr: np.ndarray, max_size: Optional[Tuple[int, int]] = None) -> None:
+    def publish_bgr(self, frame_bgr: np.ndarray) -> None:
         if self._mm is None and not self.open():
             return
         try:
             h, w = frame_bgr.shape[:2]
-            cap_w = min(SHM_MAX_W, max_size[0]) if max_size else SHM_MAX_W
-            cap_h = min(SHM_MAX_H, max_size[1]) if max_size else SHM_MAX_H
-
-            if w > cap_w or h > cap_h:
-                frame_bgr = cv2.resize(frame_bgr, (cap_w, cap_h), interpolation=cv2.INTER_AREA)
-                h, w = cap_h, cap_w
+            if w > SHM_MAX_W or h > SHM_MAX_H:
+                frame_bgr = cv2.resize(frame_bgr, (SHM_MAX_W, SHM_MAX_H))
+                h, w = SHM_MAX_H, SHM_MAX_W
 
             nv12_bytes = bgr_to_nv12(frame_bgr)
             ts_us = int(time.time() * 1_000_000)
@@ -167,29 +161,11 @@ class VirtualCameraAndRecorder:
         self.active_device_name = ""
         self.active_backend_label = ""
 
-        # False = Highest available resolution / max quality on connect
-        # True  = Basic quality mode when Optimization is enabled
-        self.low_battery_mode = False
-        self.basic_size: Tuple[int, int] = BASIC_QUALITY_SIZE
-
         self._writer: Optional[cv2.VideoWriter] = None
         self.recording = False
         self._rec_size = (1280, 720)
         self._out_dir = Path.home() / "Videos" / "KranthiCam"
         self._out_dir.mkdir(parents=True, exist_ok=True)
-
-    def set_optimization_mode(self, enabled: bool) -> None:
-        """Toggle between max-quality streaming (default) and basic-quality battery saver."""
-        self.low_battery_mode = bool(enabled)
-
-    def _apply_quality_to_frame(self, frame_bgr: np.ndarray) -> np.ndarray:
-        if not self.low_battery_mode:
-            return frame_bgr
-        bw, bh = self.basic_size
-        h, w = frame_bgr.shape[:2]
-        if w > bw or h > bh:
-            return cv2.resize(frame_bgr, (bw, bh), interpolation=cv2.INTER_AREA)
-        return frame_bgr
 
     def _load_mf_host_dll(self):
         if self._host_dll is not None:
@@ -215,9 +191,6 @@ class VirtualCameraAndRecorder:
         self.stop_vcam()
         self.stream_active = True
 
-        target_w, target_h = (self.basic_size if self.low_battery_mode else (width, height))
-        target_fps = min(fps, BASIC_QUALITY_FPS) if self.low_battery_mode else fps
-
         if is_windows_11_or_newer():
             dll = self._load_mf_host_dll()
             if dll is not None and self._shm_writer.open():
@@ -235,9 +208,9 @@ class VirtualCameraAndRecorder:
         if _PVC_OK:
             try:
                 self._pvc_cam = pyvirtualcam.Camera(
-                    width=target_w,
-                    height=target_h,
-                    fps=target_fps,
+                    width=width,
+                    height=height,
+                    fps=fps,
                     fmt=pyvirtualcam.PixelFormat.BGR,
                     backend="unitycapture",
                     device=KRANTHI_DEVICE_NAME,
@@ -277,12 +250,10 @@ class VirtualCameraAndRecorder:
 
     def start_recording(self, width: int, height: int, fps: int = 30) -> Path:
         self.stop_recording()
-        rec_w, rec_h = (self.basic_size if self.low_battery_mode else (width, height))
-        rec_fps = min(fps, BASIC_QUALITY_FPS) if self.low_battery_mode else fps
         ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
         path = self._out_dir / f"KranthiCam_{ts}.mp4"
-        self._writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), float(rec_fps), (rec_w, rec_h))
-        self._rec_size = (rec_w, rec_h)
+        self._writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), float(fps), (width, height))
+        self._rec_size = (width, height)
         self.recording = True
         return path
 
@@ -296,28 +267,24 @@ class VirtualCameraAndRecorder:
         self.recording = False
 
     def dispatch_frame(self, frame_bgr: np.ndarray) -> None:
-        if not self.stream_active or frame_bgr is None:
+        if not self.stream_active:
             return
-
-        frame_out = self._apply_quality_to_frame(frame_bgr)
-        max_cap = self.basic_size if self.low_battery_mode else None
-
         if self.vcam_active:
             if self._mf_active:
-                self._shm_writer.publish_bgr(frame_out, max_size=max_cap)
+                self._shm_writer.publish_bgr(frame_bgr)
             elif self._pvc_cam is not None:
                 try:
-                    if frame_out.shape[1] != self._pvc_cam.width or frame_out.shape[0] != self._pvc_cam.height:
-                        out = cv2.resize(frame_out, (self._pvc_cam.width, self._pvc_cam.height))
+                    if frame_bgr.shape[1] != self._pvc_cam.width or frame_bgr.shape[0] != self._pvc_cam.height:
+                        out = cv2.resize(frame_bgr, (self._pvc_cam.width, self._pvc_cam.height))
                     else:
-                        out = frame_out
+                        out = frame_bgr
                     self._pvc_cam.send(np.ascontiguousarray(out, dtype=np.uint8))
                 except Exception:
                     pass
 
         if self.recording and self._writer is not None:
             w, h = self._rec_size
-            out = frame_out if (frame_out.shape[1] == w and frame_out.shape[0] == h) else cv2.resize(frame_out, (w, h))
+            out = frame_bgr if (frame_bgr.shape[1] == w and frame_bgr.shape[0] == h) else cv2.resize(frame_bgr, (w, h))
             self._writer.write(out)
 
     def save_snapshot(self, frame_bgr: np.ndarray) -> Path:
