@@ -1,4 +1,4 @@
-name: Build Kranthi Cam v4.9.3 Minimal (.exe + Win11 Native MF Driver + .apk + .ipa)
+name: Build Kranthi Cam v4.9.3 (.exe + Win11 Native MF Driver + .apk + .ipa)
 
 on:
   workflow_dispatch:
@@ -48,16 +48,14 @@ jobs:
         shell: pwsh
         run: |
           @'
-          import cv2, av, numpy as np, qrcode, zeroconf
-          from PIL import Image
+          import cv2, av, PyQt6, numpy as np, qrcode, zeroconf, pyvirtualcam
           from kranthi_cam.h264_decoder import H264StreamDecoder
           from kranthi_cam.video_pipeline import VideoPipeline, StudioConfig
           from kranthi_cam.virtual_camera import bgr_to_nv12
 
           H264StreamDecoder()
           p = VideoPipeline()
-          cfg = StudioConfig(out_width=1280, out_height=720)
-          f = p.process(None, cfg)
+          f = p.process(None, StudioConfig())
           nv12 = bgr_to_nv12(f)
           assert len(nv12) == 1280 * 720 * 3 // 2
           print("Smoke test PASSED! OpenCV:", cv2.__version__, "PyAV:", av.__version__)
@@ -71,6 +69,8 @@ jobs:
             --add-data "assets;assets" `
             --collect-data cv2 `
             --hidden-import "PIL._tkinter_finder" `
+            --add-data "presets;presets" `
+            --add-data "luts;luts" `
             main.py
 
       - name: Compile Ready-to-Install KranthiCam_Setup.exe (Inno Setup)
