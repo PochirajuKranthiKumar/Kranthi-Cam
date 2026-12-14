@@ -258,3 +258,9 @@ class StudioWindow:
         finally:
             self.server.stop()
             self.root.destroy()
+
+
+def launch() -> None:
+    root = tk.Tk()
+    StudioWindow(root)
+    root.mainloop()
